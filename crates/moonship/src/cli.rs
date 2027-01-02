@@ -243,11 +243,15 @@ pub fn ask_for_tabs(core: &mut (impl io::Read + io::Write), (argv, cwd, env): (V
 pub fn bring_back() -> io::Result<(Tabs, Option<Keeper>)> {
     let tabs = until_answered(|| {
         let mut core = local_connection(true)?.ok_or(io::ErrorKind::NotConnected)?;
-        let keeper = Keeper::current().ok();
         core.reads_within(Some(BACK_WITHIN))?;
         core.writes_within(Some(BACK_WITHIN))?;
         let tabs = ask_for_tabs(&mut core, local_shell(&crate::settings::current()))?;
-        Ok((tabs, answered_by(&core, keeper)?))
+        match answered_by(&core) {
+            // Who shut it down as soon as they were back wants it to stay so. One
+            // that was killed is named still.
+            Err(_) if Keeper::named().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) => Ok((tabs, None)),
+            keeper => Ok((tabs, keeper?)),
+        }
     });
     // Nothing came, for as long as it may take.
     tabs.map_err(|e| if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) { io::Error::new(e.kind(), "it does not answer") } else { e })
@@ -266,34 +270,31 @@ pub fn restore((argv, cwd, env): (Vec<String>, String, Vec<String>)) -> io::Resu
     until_answered(|| {
         let mut core = local_connection(true)?.ok_or(io::ErrorKind::NotConnected)?;
         match exchange(&mut core, &request)? {
-            Reply::Restored { ids } if ids.is_empty() && ends_now(&core) => Err(io::ErrorKind::UnexpectedEof.into()),
+            Reply::Restored { ids } if ids.is_empty() && ends(&core, ENDS_WITHIN) => Err(io::ErrorKind::UnexpectedEof.into()),
             reply => Ok(reply),
         }
     })
 }
 
-/// The Keeper whose Core just answered on this line, where `before` was named
-/// between the connection and the question: an error where that cannot be told,
-/// and it is to be asked anew. None where none that runs is named, as on a full
-/// disk.
+/// The Keeper whose Core just answered on this line. None where none that runs is
+/// named, as on a full disk; an error where the one that answered ended since.
 ///
-/// The one that is named both before and after it is the one. A Keeper is reached
-/// a moment before it has written its name, and answers only after: until then the
-/// file names the one before it, whose number another process may have by now. And
-/// one that follows another begins once that one's Core is gone.
-pub fn answered_by(core: &UnixStream, before: Option<Keeper>) -> io::Result<Option<Keeper>> {
+/// It is reached a moment before it has written its name, and answers only after;
+/// and one that follows another begins once that one's Core is gone. So the name
+/// that is read while the line is there still is that of the one that answered.
+pub fn answered_by(core: &UnixStream) -> io::Result<Option<Keeper>> {
     let now = Keeper::current().ok();
-    if now != before || now.is_none() && ends_now(core) {
+    if ends(core, if now.is_some() { Duration::ZERO } else { ENDS_WITHIN }) {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
     Ok(now)
 }
 
-/// Whether the Core that said on this line that no tab waits ends now. That of
-/// a Keeper that is just ending has all its tabs still, and the next one brings
-/// every one of them back.
-fn ends_now(core: &UnixStream) -> bool {
-    let (until, mut left) = (Instant::now() + ENDS_WITHIN, ENDS_WITHIN);
+/// Whether the Core that answered on this line has ended, or does `within` that.
+/// That of a Keeper that is just ending says that no tab waits, as it has all of
+/// them still, and the next one brings every one of them back.
+fn ends(core: &UnixStream, within: Duration) -> bool {
+    let (until, mut left) = (Instant::now() + within, within);
     let mut line = [sys::PollFd { fd: core.as_raw_fd(), events: sys::POLLIN, revents: 0 }];
     // It says nothing more on it by itself: what comes is its end.
     while matches!(sys::poll(&mut line, left), Ok(0)) {
@@ -312,7 +313,7 @@ const ENDS_WITHIN: Duration = Duration::from_millis(500);
 /// What `asks` comes to, which is done anew where the line to the Core broke. The
 /// Core of a Keeper that was just ended takes connections for a moment still. It
 /// answers none, or says that no tab waits, which `asks` takes for a line that
-/// broke (`ends_now`). What else there is, as a folder that cannot be used, does
+/// broke (`ends`). What else there is, as a folder that cannot be used, does
 /// not pass in a moment.
 fn until_answered<T>(asks: impl Fn() -> io::Result<T>) -> io::Result<T> {
     let until = Instant::now() + BRINGS;
@@ -477,6 +478,24 @@ pub fn detached(command: &mut Command) -> io::Result<std::process::Child> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The window asked a Keeper anew that had answered, as its name was not there
+    /// yet when it was reached. Who shut it down in between had another begin.
+    #[test]
+    fn the_keeper_that_answered_is_the_one_that_is_named_while_its_core_is_there() {
+        crate::alone::alone(|_| {
+            let (line, core) = UnixStream::pair().unwrap();
+            let named = Runtime::locate().keeper_pid_file();
+            Runtime::locate().ensure_private().unwrap();
+            assert_eq!(answered_by(&line).unwrap(), None, "on a full disk none is named");
+            std::fs::write(&named, std::process::id().to_string()).unwrap();
+            assert_eq!(answered_by(&line).unwrap(), Some(Keeper::current().unwrap()));
+            drop(core);
+            assert!(answered_by(&line).is_err(), "it ended, and the name may be of the next one");
+            std::fs::remove_file(named).unwrap();
+            assert!(answered_by(&line).is_err());
+        });
+    }
 
     #[test]
     fn a_new_terminal_runs_the_login_shell_or_in_its_place_the_program_the_settings_give() {
