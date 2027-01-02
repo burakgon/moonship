@@ -237,10 +237,12 @@ impl Font {
     fn attributed(&self, text: &str) -> Option<Cf> {
         let os = os_unchecked();
         let string = cf::string(text).ok()?;
-        let whole = CFRange { location: 0, length: text.encode_utf16().count() as isize };
         // SAFETY: a new attributed string is given a string, then attributes
         // over its whole range in UTF-16 units; it retains what it is given.
         unsafe {
+            // As macOS counts it, and not as we do: one letter more than it has
+            // would end the App.
+            let whole = CFRange { location: 0, length: (os.cf.CFStringGetLength)(string.as_ptr()) };
             let attributed = Cf::take((os.cf.CFAttributedStringCreateMutable)(std::ptr::null(), 0))?;
             let a = attributed.as_ptr();
             (os.cf.CFAttributedStringReplaceString)(a, CFRange { location: 0, length: 0 }, string.as_ptr());
