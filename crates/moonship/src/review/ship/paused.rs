@@ -1051,7 +1051,7 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
         Operation::Merge => git.args(["-c", "user.useConfigOnly=true", "commit", "--no-edit", "--no-status", "--cleanup=strip"]),
         _ => git.args(["-c", "user.useConfigOnly=true", verb, "--continue"]),
     };
-    let (went, said) = super::told(&mut git, None, Duration::from_secs(going_on()));
+    let (went, said) = super::told_in_turn(&mut git, None, Duration::from_secs(going_on()));
     // Stopped at its time limit, Git may have taken a commit off its list
     // and not applied it: nothing is left out, nothing is called failed,
     // and where it was is said.

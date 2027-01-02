@@ -277,6 +277,55 @@ fn linked_checkouts_are_distinct_and_in_progress_or_detached_review_is_read_only
     });
 }
 
+/// `git status` has the index for as long as it looks through the folder, also
+/// where an agent, an editor or a prompt runs it. What is pressed just then waits
+/// for it, and is done once. A lock that was left there is told of, as ever.
+#[test]
+fn a_git_that_has_the_index_for_a_moment_is_waited_for() {
+    isolated(|repo, root| {
+        repo.git(&["commit", "--allow-empty", "-m", "base"]);
+        staged(repo);
+        let lock = repo.0.join(".git/index.lock");
+        let meanwhile = |pressed: &mut dyn FnMut()| {
+            fs::write(&lock, "").unwrap();
+            std::thread::scope(|all| {
+                all.spawn(|| {
+                    std::thread::sleep(Duration::from_millis(300));
+                    fs::remove_file(&lock).unwrap();
+                });
+                pressed();
+            });
+        };
+        let mut preview = None;
+        meanwhile(&mut || preview = Some(commit_preview(root).unwrap()));
+        let preview = preview.unwrap();
+        // It can come between the last look and the commit as well.
+        meanwhile(&mut || assert_eq!(preview.clone().make("once", Take::Index, false), Ok("Committed on topic.".into())));
+        assert_eq!(repo.git(&["log", "--format=%s"]), "once\nbase\n");
+        repo.save("new", "new\n");
+        meanwhile(&mut || staging::stage(root, &["new"]).unwrap());
+        assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), "new\n");
+        meanwhile(&mut || staging::unstage(root, &["new"]).unwrap());
+        assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), "");
+
+        // A hook whose own Git found it taken has run: it does not run again.
+        repo.git(&["add", "new"]);
+        repo.save(".git/hooks/pre-commit", "#!/bin/sh\necho ran >> .git/hooks/times\necho \"fatal: Unable to create '$PWD/.git/index.lock': File exists.\" >&2\nexit 128\n");
+        fs::set_permissions(repo.0.join(".git/hooks/pre-commit"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        allow(root, &programs(root).unwrap().hex()).unwrap();
+        assert_eq!(commit(commit_preview(root).unwrap(), "refused"), Err(REFUSED));
+        assert_eq!(fs::read_to_string(repo.0.join(".git/hooks/times")).unwrap(), "ran\n");
+
+        // Left by a Git that was ended long ago, or held by one at work.
+        fs::write(&lock, "").unwrap();
+        fs::File::options().write(true).open(&lock).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(600)).unwrap();
+        assert_eq!(commit_preview(root), Err(IN_PROGRESS));
+        assert_eq!(preview.make("never", Take::Index, false), Err(IN_PROGRESS));
+        assert_eq!(repo.git(&["log", "--format=%s"]), "once\nbase\n");
+        assert!(lock.exists());
+    });
+}
+
 #[test]
 fn push_respects_the_selected_upstream_and_never_forces_an_older_local_tip() {
     isolated(|repo, root| {

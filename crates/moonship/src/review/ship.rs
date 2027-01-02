@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod chosen;
 pub(crate) use chosen::{amend, amend_preview, choice, commit_files};
@@ -263,16 +263,41 @@ fn update(
     seconds: u64,
     failure: &'static str,
 ) -> Result<()> {
-    capture(
-        git,
-        data,
-        Duration::from_secs(seconds),
-        LIMIT,
-        false,
-        failure,
-    )
-    .map(|_| ())
-    .map_err(|_| failure)
+    told_in_turn(git, data, Duration::from_secs(seconds)).0.map_err(|_| failure)
+}
+
+/// How long another Git is waited for that has the index. `git status`, as an
+/// agent, an editor or a prompt runs it, has it for as long as it looks through
+/// the folder, and changes nothing. One that has it for longer is at work, or was
+/// ended and left its lock there.
+const INDEX: Duration = Duration::from_secs(3);
+
+/// Whether another Git has the index, by its `lock`, and keeps it.
+fn taken_for_long(lock: &Path) -> Result<bool> {
+    let until = Instant::now() + INDEX;
+    while lock.try_exists().map_err(|_| READ)? {
+        let old = fs::metadata(lock).and_then(|lock| lock.modified()).is_ok_and(|made| made.elapsed().is_ok_and(|age| age >= INDEX));
+        if old || Instant::now() >= until {
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(false)
+}
+
+/// As `told`, and once more where another Git had the index just then: that is
+/// the first thing that Git takes, so nothing was done.
+fn told_in_turn(git: &mut Command, input: Option<&[u8]>, timeout: Duration) -> (Result<()>, String) {
+    let until = Instant::now() + INDEX;
+    let mut pause = Duration::from_millis(10);
+    loop {
+        let (went, said) = told(git, input, timeout);
+        if went != Err(IN_PROGRESS) || Instant::now() + pause > until {
+            return (went, said);
+        }
+        std::thread::sleep(pause);
+        pause *= 2;
+    }
 }
 
 fn safe(name: &str) -> bool {
@@ -425,8 +450,9 @@ fn inspect(root: &str, hooks: &[&str]) -> Result<Checkout> {
         "sequencer",
         "BISECT_START",
     ] {
-        if Path::new(git).join(name).try_exists().map_err(|_| READ)? {
-            busy = true;
+        let at = Path::new(git).join(name);
+        busy = if name == "index.lock" { taken_for_long(&at)? } else { at.try_exists().map_err(|_| READ)? };
+        if busy {
             break;
         }
     }
@@ -584,7 +610,10 @@ impl Commit {
         }
         // A hook can run the project's tests. What it says is kept when it
         // refuses, so that someone can act on it.
-        let (made, said) = told(&mut git, Some(message.as_bytes()), Duration::from_secs(120));
+        let (made, said) = told_in_turn(&mut git, Some(message.as_bytes()), Duration::from_secs(120));
+        if made == Err(IN_PROGRESS) {
+            return Err(IN_PROGRESS);
+        }
         if made.is_err() {
             if self.hooks && !said.trim().is_empty() {
                 refusal::keep(&self.state.root, &said);
@@ -599,7 +628,7 @@ impl Commit {
 
 /// Runs a confirmed command with what it prints on both of its outputs
 /// kept, at most its last 32 KB, for a hook's words. Bounded in time like
-/// `capture`.
+/// `capture`. `IN_PROGRESS` where another Git had the index as it began.
 fn told(cmd: &mut Command, input: Option<&[u8]>, timeout: Duration) -> (Result<()>, String) {
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
@@ -629,11 +658,17 @@ fn told(cmd: &mut Command, input: Option<&[u8]>, timeout: Duration) -> (Result<(
     // Git ended, and when what it said is taken as all of it: a hook can
     // leave a child of its own that holds the pipes open long after.
     let mut gone: Option<(std::process::ExitStatus, std::time::Instant)> = None;
+    let went = |status: std::process::ExitStatus| match status.code() {
+        Some(0) => Ok(()),
+        // Git gave up by itself, which is none of a hook's ends.
+        Some(128) => Err(IN_PROGRESS),
+        _ => Err(READ),
+    };
     let result = loop {
         if let Some((status, grace)) = gone
             && std::time::Instant::now() >= grace
         {
-            break if status.success() { Ok(()) } else { Err(READ) };
+            break went(status);
         }
         if std::time::Instant::now() >= deadline {
             break Err(super::BUSY);
@@ -673,9 +708,9 @@ fn told(cmd: &mut Command, input: Option<&[u8]>, timeout: Duration) -> (Result<(
         if out.is_none() && err.is_none() && stdin.is_none() {
             // All it said is read: what is left is its end.
             break match super::ended(&mut child, deadline) {
-                Ok(Some(status)) if status.success() => Ok(()),
-                Ok(Some(_)) | Err(_) => Err(READ),
+                Ok(Some(status)) => went(status),
                 Ok(None) => Err(super::BUSY),
+                Err(_) => Err(READ),
             };
         }
         if gone.is_none()
@@ -701,7 +736,10 @@ fn told(cmd: &mut Command, input: Option<&[u8]>, timeout: Duration) -> (Result<(
     if said.len() > KEEP {
         said.drain(..said.len() - KEEP);
     }
-    (result, refusal::plain(&String::from_utf8_lossy(&said)))
+    let said = refusal::plain(&String::from_utf8_lossy(&said));
+    // In whatever language it says so.
+    let taken = said.lines().next().is_some_and(|line| line.contains("index.lock"));
+    (if result == Err(IN_PROGRESS) && !taken { Err(READ) } else { result }, said)
 }
 
 mod refusal;
