@@ -245,7 +245,7 @@ class Computer:
             again = self.ms("layout", may_fail=False).splitlines()
             if layout == again:
                 break
-        owners = {str(id): f"{w['name']}~{w['id'][:4]}" for w in listed["workspaces"] + listed.get("temps", []) for id in w["terminals"]}
+        owners = {str(id): f"{w['name']}~{w['id'][:12]}" for w in listed["workspaces"] + listed.get("temps", []) for id in w["terminals"]}
         ids = []
         for line in layout:
             if line.startswith("tab "):
@@ -295,9 +295,14 @@ class Computer:
             if terminal not in there:
                 continue
             said = self.ms("chat", "read", chat) or ""
-            # What the person said there, each once and in its order. One that
-            # was on its way is said to be so, before and after.
-            chats[chat] = [re.sub(r" \((waiting|sending|queued|it may have arrived)\)$", "", line) for line in said.splitlines() if line.startswith("› ")]
+            # What the person said there, each once and in its order, and
+            # whether it was answered.
+            chats[chat] = []
+            for line in said.splitlines():
+                if line.startswith("› "):
+                    chats[chat].append([re.sub(r" \((waiting|sending|queued|it may have arrived)\)$", "", line), False])
+                elif "You said: " in line and chats[chat]:
+                    chats[chat][-1][1] = True
         # Work without a project that is a shell alone goes with its tab, and
         # that with its program (docs/projects.md).
         goes = {row["id"] for row in listed.get("temps", []) if not tells & {str(id) for id in row["terminals"]}}
@@ -767,10 +772,16 @@ class Computer:
         agents = {(among(name) + id if among(name) else name): id for name, id in of["agents"].items() if not goes(name)}
         return {"layout": layout + [f"{sum(name.startswith(whose) for name in names)} of {whose}" for whose in sorted(torn)], "agents": agents}
 
+    def words(self, was, now):
+        """What was said in the chats. What was on its way as the computer went down and did not get
+        to the agent is there as not sent, for the person to send again; not what had been answered."""
+        on_its_way = lambda chat, at: at < len(was.get(chat, [])) and not was[chat][at][1]
+        return {chat: [line.removesuffix(" (not sent)") if on_its_way(chat, at) else line for at, (line, _) in enumerate(lines)] for chat, lines in now.items()}
+
     def compare(self, was, now, said, lives, adds=False, but=()):
         other, before = [], was
         if not lives:
-            marks = [f"~{id[:4]}#" for id in was["goes"]]
+            marks = [f"~{id[:12]}#" for id in was["goes"]]
             goes = lambda line: any(mark in line for mark in marks)
             # What is left of a split that loses a Terminal so is a row of
             # another kind, and can be at another place: of whose it is no more
@@ -779,6 +790,7 @@ class Computer:
             torn = {name.rpartition("#")[0] + "#" for names in splits if any(map(goes, names)) for name in names if not goes(name)}
             was = {**was, "temps": [row for row in was["temps"] if row["id"] not in was["goes"]]}
             was, now = ({**of, **self.loosely(of, goes if of is was else lambda _: False, torn)} for of in (was, now))
+        was, now = ({**of, "chats": self.words(was["chats"], of["chats"])} for of in (was, now))
         for key in ("workspaces", "temps", "layout", "chats", "agents"):
             if key in but:
                 continue
