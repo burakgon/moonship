@@ -372,6 +372,8 @@ fn what_was_at_work_before_a_restart_goes_on_with_one_press_in_the_list() {
     });
     // What the Core heard is kept a moment later.
     std::thread::sleep(Duration::from_millis(2500));
+    let rang = || ms.ok(&["notifications", "--json"]).matches(r#"{"number":"#).count();
+    let before = rang();
     // The one that comes back in its Terminal draws its prompt, as Claude Code
     // does: a message goes nowhere else there.
     std::fs::write(ms.dir.join("home/boxed"), "").unwrap();
@@ -387,6 +389,8 @@ fn what_was_at_work_before_a_restart_goes_on_with_one_press_in_the_list() {
     let there = |ms: &Moonship| std::fs::read_to_string(ms.dir.join("home/said")).unwrap_or_default().lines().filter(|line| line.starts_with(GO_ON)).count();
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!((went(GO_ON), went(WAITS), there(&ms)), (0, 0, 0), "something began by itself: {}", log(&ms));
+    // The list tells of them, and none rings for that the computer restarted.
+    assert_eq!(rang(), before, "{}", ms.ok(&["notifications", "--json"]));
     assert_eq!(app.ask("click-on button others"), "ok");
     wait("each to go on", || wanted((went(GO_ON), went(WAITS), there(&ms)) == (1, 1, 1), || format!("{} {}", log(&ms), app.ask("describe"))));
     // Claude Code's hook tells that it works on what came: the stand-in's says
@@ -400,6 +404,8 @@ fn what_was_at_work_before_a_restart_goes_on_with_one_press_in_the_list() {
     shows(&mut app, "that all went on", |scene| !scene.contains("Cut-Off Chats") && !scene.contains("\nbutton others-away "));
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!((went(GO_ON), went(WAITS), there(&ms)), (1, 1, 1), "{}", log(&ms));
+    // What both chats came to then is news.
+    wait("both chats to ring", || wanted(rang() == before + 2, || ms.ok(&["notifications", "--json"])));
 }
 
 /// As on a computer with much to do: the whole turn it goes on with is over
@@ -436,6 +442,150 @@ fn a_chat_that_went_on_while_the_core_did_not_look_is_told_as_cut_off_no_more() 
         let rows = ms.ok(&["list", "rows"]);
         wanted(!rows.contains(r#""cut":"#), || rows)
     });
+}
+
+/// Two chats and four of Claude Code in their Terminals, whose turns were over
+/// before the computer restarted, one of each looked at, and one that is marked
+/// as unread. None of that is news once they are back, and what nobody had read
+/// waits to be read as before, with its words. What they come to next rings,
+/// once.
+#[test]
+fn what_was_over_before_a_restart_is_no_news_after_it_and_waits_to_be_read_where_nobody_had() {
+    /// The tabs in their order: of each whether it waits to be looked at.
+    fn unseen(ms: &Moonship) -> Vec<bool> {
+        let layout = ms.ok(&["layout"]);
+        let unseen: Vec<&str> = layout.lines().find_map(|line| line.strip_prefix("unseen ")).unwrap_or_default().split(' ').collect();
+        tabs(ms).iter().map(|id| unseen.contains(&id.as_str())).collect()
+    }
+    fn tabs(ms: &Moonship) -> Vec<String> {
+        ms.ok(&["layout"]).lines().filter_map(|line| line.strip_prefix("tab ")).map(str::to_owned).collect()
+    }
+    /// All that was posted: its second, what it says and whether it was read.
+    fn posted(ms: &Moonship) -> Vec<String> {
+        let all = ms.ok(&["notifications", "--json"]);
+        all.split(r#"{"number":"#).skip(1).map(|one| {
+            let of = |name: &str| one.split_once(&format!(r#""{name}":"#)).map_or_else(String::new, |(_, rest)| rest.split([',', '}']).next().unwrap().to_owned());
+            format!("{} {} {}", of("at"), of("title"), of("read"))
+        }).collect()
+    }
+    let ms = person();
+    // No number is that of the same after the restart.
+    let first = ms.open(&["sh"]);
+    let exe = ms.dir.join("moonship");
+    let says_and_rests = |id: &str| {
+        let (mut client, _) = Client::hello(&ms, id, r#"{"hello":1,"app":"test","last":40}"#);
+        let before = log(&ms).matches("turn hello").count();
+        send(&mut client, "hello");
+        wait("its turn", || wanted(log(&ms).matches("turn hello").count() > before, || log(&ms)));
+        super::claude::quiet(&mut client);
+    };
+    // It says so in its own words: “It is done.”, “It failed.”
+    let works_and = |id: &str, ends: &str| {
+        let told = ms.ok(&["read", id]).lines().filter(|row| row.trim() == "told").count();
+        say(&ms, id, "status working", "told", told + 1);
+        say(&ms, id, &format!("status {ends}"), "told", told + 2);
+    };
+    let (done, failed) = ("done msg=SXQgaXMgZG9uZS4=", "error msg=SXQgZmFpbGVkLg==");
+    let chat = || {
+        let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "claude"]);
+        says_and_rests(&id);
+        id
+    };
+    let typed = |ends: &str| {
+        let id = claude_terminal(&ms);
+        works_and(&id, ends);
+        id
+    };
+    let read = [chat(), typed(done)];
+    chat();
+    typed(done);
+    typed(failed);
+    wait("each to be told of", || wanted(posted(&ms).len() == 5, || posted(&ms).join("\n")));
+    for id in &read {
+        ms.ok(&["list", "seen", id]);
+    }
+    let marked = claude_terminal(&ms);
+    say(&ms, &marked, "status idle", "told", 1);
+    ms.ok(&["list", "unseen", &marked]);
+    ms.ok(&["close", &first]);
+    let (before, waited) = (posted(&ms), unseen(&ms));
+    assert_eq!(waited, [false, false, true, true, true, true]);
+    assert_eq!(before.iter().filter(|one| one.ends_with("false")).count(), 3, "{before:?}");
+    // As one comes back it works for a moment by itself, as the real one does
+    // that reads of a command which ended with it.
+    std::fs::write(ms.dir.join("home/comes-back"), "").unwrap();
+    for end in ["a restart", "a Mac that goes down", "a restart, and an engine that ends before one of them said a word"] {
+        // What the Core heard is kept a moment later, and the clock goes on.
+        std::thread::sleep(Duration::from_millis(2500));
+        if end == "a Mac that goes down" { goes_down::as_a_mac_does(&ms) } else { ms.reboot() }
+        let back: Vec<String> = ms.ok(&["restore"]).split_whitespace().map(str::to_owned).collect();
+        assert_eq!(back.len(), 6, "{end}: {back:?}");
+        if end.ends_with("a word") {
+            ms.crash_core();
+        }
+        let stands = |after: &str| {
+            let states = || ms.ok(&["status"]).lines().map(|line| line.split('\t').skip(1).step_by(3).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
+            wait("each to say what it came to", || wanted(states() == ["done You said: hello", "idle ", "done You said: hello", "done It is done.", "error It failed.", "done "], || format!("{after}: {:?}", states())));
+            std::thread::sleep(Duration::from_millis(1500));
+            assert_eq!((posted(&ms), unseen(&ms), states().len()), (before.clone(), waited.clone(), 6), "{after}: {:?}", states());
+        };
+        stands(end);
+        // The next engine finds each at its prompt.
+        ms.crash_core();
+        stands(&format!("{end}, and a later end of the engine"));
+    }
+    for (n, id) in tabs(&ms).iter().enumerate() {
+        if [0, 2].contains(&n) { says_and_rests(id) } else { works_and(id, done) }
+        wait("its next turn to ring", || wanted(posted(&ms).len() == 6 + n, || posted(&ms).join("\n")));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!((posted(&ms).len(), unseen(&ms)), (11, vec![true; 6]), "{}", posted(&ms).join("\n"));
+}
+
+/// Of two that had come to something before the restart, and that nobody looked
+/// at, one ends as it comes back: once it was looked at, a shell is there as any.
+/// The other is at work later for somebody who types nowhere here, as from a
+/// phone by the app of its maker: that is news.
+#[test]
+fn one_that_ends_as_it_comes_back_leaves_a_shell_and_one_that_is_reached_from_elsewhere_rings() {
+    fn conversations(folder: &std::path::Path) -> Vec<PathBuf> {
+        std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).flat_map(|path| if path.is_dir() { conversations(&path) } else { vec![path] }).filter(|path| path.extension().is_some_and(|end| end == "jsonl")).collect()
+    }
+    let ms = person();
+    let first = claude_terminal(&ms);
+    let of_the_first = conversations(&ms.dir.join("home/.claude/projects"));
+    assert_eq!(of_the_first.len(), 1, "{of_the_first:?}");
+    let both = [first, claude_terminal(&ms)];
+    for id in &both {
+        say(&ms, id, "status working", "told", 1);
+        say(&ms, id, "status done", "told", 2);
+    }
+    let rang = || ms.ok(&["notifications", "--json"]).matches(r#"{"number":"#).count();
+    wait("both to ring", || wanted(rang() == 2, || ms.ok(&["notifications", "--json"])));
+    let states = || ms.ok(&["status"]).lines().map(|line| line.split('\t').take(2).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
+    assert_eq!(states(), both.each_ref().map(|id| format!("{id} done")));
+    // What the Core heard is kept a moment later.
+    std::thread::sleep(Duration::from_millis(2500));
+    ms.reboot();
+    std::fs::remove_file(&of_the_first[0]).unwrap();
+    let back: Vec<String> = ms.ok(&["restore"]).split_whitespace().map(str::to_owned).collect();
+    ms.wait_for_screen(&back[0], |rows| rows.iter().any(|row| row.contains("No conversation found")));
+    ms.wait_for_screen(&back[1], |rows| rows.iter().any(|row| row.contains("Stand-in Claude Code in a terminal")));
+    // For longer than one may work by itself after it is back.
+    std::thread::sleep(Duration::from_secs(12));
+    assert_eq!((states(), rang()), (back.iter().map(|id| format!("{id} done")).collect(), 2), "{}", ms.ok(&["status"]));
+    ms.ok(&["list", "seen", &back[0]]);
+    wait("the first to be a shell", || wanted(states() == [format!("{} done", back[1])], || ms.ok(&["status"])));
+    // What its hooks say comes by its Terminal, and no key did.
+    let all = String::from_utf8(Command::new("ps").args(["-axwwo", "tty=,command="]).output().unwrap().stdout).unwrap();
+    let folder = ms.dir.display().to_string();
+    let terminal = all.lines().find(|line| line.contains(&folder) && line.contains("bin/claude") && line.contains("--resume")).and_then(|line| line.split_whitespace().next()).unwrap_or_else(|| panic!("{all}"));
+    let mut terminal = std::fs::OpenOptions::new().write(true).open(format!("/dev/{terminal}")).unwrap();
+    let mut says = |state: &str| std::io::Write::write_all(&mut terminal, format!("\x1b]7501;state={state}:app=claude-code\x1b\\").as_bytes()).unwrap();
+    says("working");
+    wait("it to work", || wanted(states() == [format!("{} working", back[1])], || ms.ok(&["status"])));
+    says("done");
+    wait("it to ring", || wanted(rang() == 3 && states() == [format!("{} done", back[1])], || format!("{} {}", ms.ok(&["status"]), ms.ok(&["notifications", "--json"]))));
 }
 
 /// Two of Pi in their Terminals. One that is killed leaves its turn open in its

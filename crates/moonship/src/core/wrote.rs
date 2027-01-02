@@ -24,7 +24,7 @@ const BY_ITSELF: u64 = 30;
 /// times. As one comes back it may work for a moment by itself, which is no
 /// going on: Claude Code 2.1.358 says so for a fortieth of a second as it reads
 /// that a command in its background had ended with it.
-fn goes_on(typed: u64, since: u64, now: u64) -> bool {
+pub(super) fn goes_on(typed: u64, since: u64, now: u64) -> bool {
     typed > 0 || now >= since + BY_ITSELF
 }
 

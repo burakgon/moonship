@@ -309,6 +309,28 @@ impl Notices {
         true
     }
 
+    /// What was posted last of what the agent in Terminal `id` came to and
+    /// nobody has read.
+    pub fn waits_at(&self, id: u32) -> Option<&Notice> {
+        self.list.iter().rev().find(|notice| notice.terminal == id && !notice.read && matches!(notice.kind, Kind::Done | Kind::Asks | Kind::Failed | Kind::Limit))
+    }
+
+    /// What nobody has read of Terminal `id` stays so until the person looks
+    /// there, whatever is in it by now.
+    pub fn hold(&mut self, id: u32) {
+        let held = self.held.len();
+        self.held.extend(self.list.iter().filter(|notice| notice.terminal == id && !notice.read).map(|notice| notice.number));
+        if self.held.len() != held {
+            self.changed();
+        }
+    }
+
+    /// Whether anything of Terminal `id` stays unread until the person looks
+    /// there.
+    pub fn holds(&self, id: u32) -> bool {
+        self.list.iter().any(|notice| notice.terminal == id && self.held.contains(&notice.number))
+    }
+
     /// Marks one read or unread: whether it was not so already.
     pub fn mark(&mut self, number: u64, read: bool) -> bool {
         let Some(notice) = self.list.iter_mut().find(|notice| notice.number == number) else { return false };

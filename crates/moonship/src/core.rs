@@ -8,6 +8,7 @@ mod agent_tab;
 mod alerts;
 mod around;
 mod back;
+mod before;
 mod begin;
 mod carried;
 mod conversations;
@@ -447,6 +448,9 @@ struct Core {
     /// told so itself or its person left it: a computer that ends before that
     /// brings it back again.
     returned: BTreeMap<u32, back::Returned>,
+    /// How each agent stood when it was at rest last, which is kept with its way
+    /// back.
+    stood: BTreeMap<u32, layout::Stood>,
     /// How what runs in a Terminal was to be resumed until its program took that
     /// back, and when it did: an agent does as it ends, and may end with the
     /// computer.
@@ -618,9 +622,14 @@ impl Core {
         for (pid, argv) in self.layout.joinable() {
             self.layout.serves(pid, has_server(pid, &argv));
         }
+        for &id in ids {
+            self.stands_as_it_did(id);
+        }
         let (updates, signing) = (&self.updates, &self.signing);
         for (&id, t) in self.terminals.iter().filter(|(id, _)| !updates.hides(**id) && !signing.hides(**id)) {
-            self.layout.judge(id, speaks(id, t, &self.layout).map(|record| does(record, t)));
+            if t.rest.before.is_none() {
+                self.layout.judge(id, speaks(id, t, &self.layout).map(|record| does(record, t)));
+            }
             // Nothing tells since when one is as it is that the Core before
             // this one did not know of.
             let seen = if self.layout.stamped(id) { seconds() } else { 0 };
@@ -1314,6 +1323,7 @@ impl Core {
             finds: Vec::new(),
             resuming: BTreeMap::new(),
             returned: BTreeMap::new(),
+            stood: BTreeMap::new(),
             took_back: BTreeMap::new(),
             held: BTreeMap::new(),
             instead: BTreeMap::new(),
@@ -2779,6 +2789,7 @@ impl Core {
             let inferred = self.layout.infer_waiting(id, asked.unwrap_or_default());
             self.checkpoint_after_drop(id, inferred);
         } else if self.layout.infer_waiting(id, asked.unwrap_or_default()) {
+            self.is_no_more_as_before(id);
             self.keep_layout();
         }
         // A question found on a screen that went quiet: nothing else of the
@@ -2896,6 +2907,9 @@ impl Core {
     /// Notes since when the Agents that changed are as they are now.
     fn stamp(&mut self) {
         let now = seconds();
+        if self.restore_changed {
+            self.let_go_of_before();
+        }
         // What an agent left in a shell is over once it was looked at.
         if self.layout_changed {
             self.changed.extend(self.layout.all_gone());
@@ -2912,8 +2926,11 @@ impl Core {
             let phase = phase(id, t, &self.layout);
             let ends = matches!(phase, None | Some(Phase::Ended)) && self.layout.resumes(id).next().is_some();
             self.restore_changed |= if at_work(phase, t) { self.at_work.insert(id) } else { !ends && self.at_work.remove(&id) };
-            if self.layout.stamp(id, phase, now) {
+            let since = t.rest.before.as_ref().map_or(now, |before| before.since(phase, now));
+            if self.layout.stamp(id, phase, since) {
                 (self.layout_changed, self.memory_changed) = (true, true);
+                // How it stands at rest is kept with its way back.
+                self.restore_changed |= !ends;
             }
         }
     }
@@ -2934,6 +2951,12 @@ impl Core {
         let left = report.and_then(leaves).filter(|_| status == Some(vt::Status::Done));
         // What an Agent reports needs no guess.
         let uninferred = status.is_some() && self.layout.uninfer(id);
+        if self.is_as_before(id, status) {
+            if uninferred {
+                self.keep_layout();
+            }
+            return;
+        }
         let news = !self.waits_unread(id, status) && status != self.layout.judged(id);
         let news = match news && self.stops_again(id, status, left) {
             true => self.layout.done_again(id),
@@ -3770,9 +3793,12 @@ fn phase(id: u32, t: &Terminal, layout: &Layout) -> Option<Phase> {
     if t.typed.stopped {
         return Some(Phase::Rests);
     }
-    // One that woke is as it was until it tells.
+    // One that woke is as it was until it tells, and so is one that came back.
     if let (None, Some(sleeper)) = (status, &t.rest.sleeper) {
         return Some(sleeper.phase());
+    }
+    if let (None, Some(before)) = (status, &t.rest.before) {
+        return Some(before.phase());
     }
     Some(match status? {
         vt::Status::Idle | vt::Status::Done => Phase::Rests,
@@ -3802,7 +3828,8 @@ fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
         return told;
     }
     if let Some((status, said)) = t.rest.unread_beside(status) {
-        let app = told.map(|told| told.app).or(t.rest.sleeper.as_ref().map(|sleeper| sleeper.agent.word().into())).unwrap_or_default();
+        let own = t.rest.sleeper.as_ref().map(|sleeper| sleeper.agent).or(t.rest.before.as_ref().and_then(before::Before::agent));
+        let app = told.map(|told| told.app).or(own.map(|agent| agent.word().into())).unwrap_or_default();
         return Some(wire::Agent { id, status: status_word(*status).into(), kind: String::new(), app, message: said.clone(), inferred: false });
     }
     told.or_else(|| {

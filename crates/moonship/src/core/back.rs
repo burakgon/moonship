@@ -404,6 +404,12 @@ impl Core {
                 saved.set_resume(id, *pid, told.clone());
             }
         }
+        // How each stood at rest: nothing of that is news once it is back.
+        for (&id, &stood) in &self.stood {
+            if saved.contains(id) && saved.resumes(id).next().is_some() {
+                saved.stand(id, stood);
+            }
+        }
         let talks = |id: u32| self.terminals.get(&id).is_some_and(|t| t.rest.sleeper.is_some()) || saved.resumes(id).any(|r| r.uid == sys::uid() && resume::trusted(&r.argv).is_some());
         let temps: Vec<(u32, &String)> = saved.workspaces.iter().filter(|(_, workspace)| self.projects.is_temp(workspace)).map(|(&id, workspace)| (id, workspace)).collect();
         let kept: BTreeSet<String> = temps.iter().filter(|(id, _)| talks(*id)).map(|(_, workspace)| (*workspace).clone()).collect();
@@ -445,9 +451,11 @@ impl Core {
         self.restore_changed = false;
         self.at_work.retain(|id| self.terminals.contains_key(id));
         self.keep_returned();
+        self.note_stands();
         self.keep_sleepers();
         self.arrive();
         let (saved, temps) = self.restorable();
+        self.stood.retain(|id, _| saved.resumes(*id).next().is_some());
         self.projects.kept_are(&temps);
         if self.back.left_out.is_some() {
             return;
@@ -497,7 +505,7 @@ impl Core {
     /// themselves, were found in a conversation, or are over. One that ends is
     /// kept for a moment, should the computer go down, and one that ended soon
     /// after it came until somebody types there.
-    fn keep_returned(&mut self) {
+    pub(super) fn keep_returned(&mut self) {
         let (layout, terminals, claudes, mut look) = (&self.layout, &self.terminals, &self.claudes, false);
         self.returned.retain(|id, returned| {
             let found = claudes.get(id).is_some_and(|found| found.kept);
@@ -509,13 +517,33 @@ impl Core {
             let left = *returned.left.get_or_insert_with(Instant::now);
             returned.ended |= left.duration_since(returned.since) < SOON && t.keyed.is_none();
             let over = !returned.ended && left.elapsed() >= GRACE;
-            look |= !returned.ended && !over;
+            // Who waits for the end of one that ended at once: [`Core::let_go_of_before`].
+            look |= left.elapsed() < GRACE;
             !over
         });
         self.took_back.retain(|id, (at, ..)| terminals.contains_key(id) && at.elapsed() < GRACE);
         if look || !self.took_back.is_empty() {
             let _ = self.kq.after(KEEP, GRACE);
         }
+    }
+
+    /// The commands by which the agents that run or sleep in Terminal `id` go back
+    /// into their conversations: as they told, were found, or were brought back.
+    pub(super) fn ways_back_of(&self, id: u32) -> Vec<Vec<String>> {
+        if let Some(sleeper) = self.terminals.get(&id).and_then(|t| t.rest.sleeper.as_ref()) {
+            return vec![sleeper.command.clone()];
+        }
+        let back = self.returned.get(&id).filter(|returned| returned.left.is_none()).map(|returned| returned.resume.clone());
+        let found = self.claudes_kept().filter(|(there, ..)| *there == id).map(|(.., found)| found);
+        back.into_iter().chain(self.layout.resumes(id).cloned()).chain(found).filter(|told| told.uid == sys::uid()).filter_map(|told| resume::trusted(&told.argv)).collect()
+    }
+
+    /// Whether the agent runs that came back in Terminal `id`, or did a moment
+    /// ago.
+    pub(super) fn stays_back(&self, id: u32) -> bool {
+        self.layout.resumes(id).next().is_some()
+            || self.returned.get(&id).is_some_and(|returned| returned.left.is_none_or(|left| left.elapsed() < GRACE))
+            || self.claudes_kept().any(|(found, ..)| found == id)
     }
 
     /// Writes once more in a while what could not be written: a full disk has
@@ -759,11 +787,8 @@ impl Core {
                 if self.layout.resumes(*new).next().is_none() && !self.returned.contains_key(new) {
                     self.returns(*new, Talk::of(&saved.layout, *old, None, None, "").map(|talk| talk.resume));
                 }
-                // It comes back in its conversation and goes on with nothing by
-                // itself: the lists tell that it was cut off in what it did.
-                let sleeps = self.terminals.get(new).is_some_and(|t| t.rest.sleeper.is_some());
-                if !sleeps && matches!(saved.layout.since_of(*old), Some((Phase::Works, _))) {
-                    self.list.rows.cut_off(*new);
+                if self.terminals.get(new).is_some_and(|t| t.rest.sleeper.is_none()) {
+                    self.stands_as_before(*new, &saved.layout, *old);
                 }
             }
         }

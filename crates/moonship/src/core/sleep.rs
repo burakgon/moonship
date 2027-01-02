@@ -72,6 +72,8 @@ pub(super) struct Rest {
     /// its Status and its words. Told on once it is awake, as long as that
     /// only stands at its prompt.
     pub unread: Option<(vt::Status, String)>,
+    /// It came back after a restart, and is as it was before still.
+    pub before: Option<super::before::Before>,
     /// The conversation of a Claude Code in which something was said.
     said: String,
     /// Since when the sleeper is as it is, as far as this Core saw it, and
@@ -933,6 +935,7 @@ impl Core {
         let points = only_points(bytes);
         if !points {
             t.rest.typed += 1;
+            t.rest.before = None;
             let since = t.rest.at.map(|at| at.elapsed());
             t.rest.fresh &= is_return(bytes) && since.is_some_and(|since| since < SECOND_RETURN);
             if t.rest.fresh {

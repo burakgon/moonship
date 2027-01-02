@@ -86,8 +86,9 @@ pub(super) struct List {
     pub(super) unplaced: BTreeMap<String, (u64, u64)>,
     /// The catalog's revision as the rows of what left it were forgotten.
     pub(super) catalog: u64,
-    /// The conversations a person marked as unread, until they look at them.
-    marked: BTreeSet<u32>,
+    /// The conversations a person marked as unread, and those that came back
+    /// unread, until they look at them.
+    pub(super) marked: BTreeSet<u32>,
 }
 
 impl List {
@@ -858,7 +859,7 @@ impl Core {
                 // what was posted of the workspace since is not read by it.
                 ["seen", id, alone @ ..] if matches!(alone, [] | ["alone"]) => {
                     let id = id.parse().map_err(|_| format!("not a number: {id}"))?;
-                    let new = self.layout.unseen(id);
+                    let new = self.layout.unseen(id) || self.list.notices.holds(id);
                     if let refused @ Reply::Failed { .. } = self.change_layout(|layout| layout.saw(id)) {
                         return Ok(refused);
                     }

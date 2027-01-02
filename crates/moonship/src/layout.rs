@@ -354,6 +354,16 @@ pub enum Phase {
     Ended,
 }
 
+/// How an agent at rest stands: whether it failed, since which second, what it
+/// was told to have come to, and whether nobody has looked at that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stood {
+    pub phase: Phase,
+    pub since: u64,
+    pub came_to: Option<vt::Status>,
+    pub unseen: bool,
+}
+
 const PHASES: [Phase; 5] = [Phase::Rests, Phase::Works, Phase::Asks, Phase::Failed, Phase::Ended];
 
 /// The most characters a name of a Terminal has: far more than a row of the
@@ -752,6 +762,33 @@ impl Layout {
             None => self.since.remove(&id),
         };
         true
+    }
+
+    /// How the agent in Terminal `id` stands, where it is at rest.
+    pub fn stands(&self, id: u32) -> Option<Stood> {
+        let &(phase, since) = self.since.get(&id).filter(|(phase, _)| matches!(phase, Phase::Rests | Phase::Failed))?;
+        Some(Stood { phase, since, came_to: self.came_to(id), unseen: self.unseen(id) })
+    }
+
+    /// It stands so here, as it did where that was asked.
+    pub fn stand(&mut self, id: u32, Stood { phase, since, came_to, unseen }: Stood) {
+        self.since.insert(id, (phase, since));
+        self.came_to_before(id, came_to);
+        if unseen {
+            self.waits_on(id);
+        }
+    }
+
+    /// What the agent in Terminal `id` came to, if it was told of that last: it
+    /// waited for the user as news.
+    pub fn came_to(&self, id: u32) -> Option<vt::Status> {
+        self.judged(id).filter(|status| matches!(status, vt::Status::Done | vt::Status::Error))
+    }
+
+    /// It had come to that before, and it is no news. Returns whether anything
+    /// changed.
+    pub fn came_to_before(&mut self, id: u32, came_to: Option<vt::Status>) -> bool {
+        came_to.is_some_and(|status| self.judged.insert(id, status) != Some(status))
     }
 
     /// Whether an Agent of any Terminal works, as the list shows it.
@@ -1359,6 +1396,7 @@ impl Layout {
         self.restore(other.clone(), &ids.iter().map(|id| (*id, *id)).collect());
         self.focus = focus;
         self.unseen.extend(other.unseen.intersection(ids));
+        self.judged.extend(those(&other.judged, ids));
         self.folders.extend(those(&other.folders, ids));
         self.workspaces.extend(those(&other.workspaces, ids));
         self.resumes.extend(those(&other.resumes, ids));
