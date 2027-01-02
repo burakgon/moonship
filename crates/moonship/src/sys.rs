@@ -755,6 +755,12 @@ pub fn flushes_nothing() {
     refuses(if cfg!(target_arch = "x86_64") { 74 } else { 82 }, 22);
 }
 
+/// The same as on one where no file has two names, EPERM to each second one.
+#[cfg(all(test, target_os = "linux"))]
+pub fn names_nothing_twice() {
+    refuses(if cfg!(target_arch = "x86_64") { 265 } else { 37 }, 1);
+}
+
 #[cfg(all(test, target_os = "linux"))]
 fn refuses(call: u32, why: u32) {
     #[repr(C)]

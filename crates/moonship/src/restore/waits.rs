@@ -609,10 +609,33 @@ mod tests {
             let back = super::write(&path, MINE, &path, &tabs(MINE, &[1, 2, 3], &[(BEFORE, &[1, 2, 3])])).map_err(|e| e.to_string());
             let flushed = flush(&path, says_all).map_err(|e| e.to_string());
             clear(&path);
-            (next.map_err(|e| e.to_string()), waits, back, flushed, beside_it(&path))
+            let there = beside_it(&path);
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            (next.map_err(|e| e.to_string()), waits, back, flushed, there)
         });
         let there = ["restore", "restore.flushed"].map(String::from).to_vec();
         assert_eq!(done.join().unwrap(), (Ok(()), vec![(50, vec![2])], Ok(()), Ok(()), there));
+    }
+
+    /// As many a drive of another computer gives no file two names: each restart
+    /// left one more folder there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_session_that_is_back_goes_also_where_no_file_has_two_names() {
+        let path = lab("no-names");
+        write(&path, &tabs(BEFORE, &[1, 2, 3], &[])).unwrap();
+        make_way(&path, MINE).unwrap();
+        write(&path, &tabs(MINE, &[1, 2, 3], &[(BEFORE, &[1, 2, 3])])).unwrap();
+        let done = std::thread::spawn(move || {
+            crate::sys::names_nothing_twice();
+            let flushed = flush(&path, says_all).map_err(|e| e.to_string());
+            clear(&path);
+            let there = (beside_it(&path), super::super::read(&beside(&path, FLUSHED)).map(|saved| saved.layout.terminals()));
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            (flushed, there)
+        });
+        let there = ["restore", "restore.flushed"].map(String::from).to_vec();
+        assert_eq!(done.join().unwrap(), (Ok(()), (there, Some(vec![1, 2, 3]))));
     }
 
     /// The power goes as the next Keeper has written its first file, and nothing

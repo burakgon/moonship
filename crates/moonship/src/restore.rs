@@ -372,6 +372,24 @@ pub(crate) fn rename(partial: &Path, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Gives the file `from` the name `to` as well, which nothing has. Not every file
+/// system gives a file two names: there it is a copy, on the disk, and of one
+/// that found no room nothing stays. What is at `to` by then is never written
+/// into: another process was faster, and it is this very file, of which a copy
+/// into itself leaves nothing.
+pub(crate) fn name_too(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    match std::fs::hard_link(from, to) {
+        Err(e) if !matches!(e.kind(), io::ErrorKind::AlreadyExists | io::ErrorKind::NotFound) => {}
+        named => return named,
+    }
+    let mut file = crate::sys::open_regular(from)?;
+    let leave = file.metadata()?.permissions();
+    let mut copy = std::fs::File::options().write(true).create_new(true).mode(leave.mode()).open(to)?;
+    let copied = copy.set_permissions(leave).and_then(|()| io::copy(&mut file, &mut copy)).and_then(|_| flushed(copy.sync_all()));
+    copied.inspect_err(|_| drop(std::fs::remove_file(to)))
+}
+
 pub(crate) fn flush_file(path: &Path) -> io::Result<()> {
     fall::step("flush", path)?;
     to_disk(path)
@@ -451,7 +469,7 @@ fn flush(path: &Path, says_all: Whole) -> io::Result<()> {
     // The very file: the next write puts another in its place.
     let sure = beside(path, FLUSHING);
     let _ = std::fs::remove_file(&sure);
-    std::fs::hard_link(path, &sure)?;
+    name_too(path, &sure)?;
     let all = held(&sure).is_ok_and(|bytes| bytes.is_some_and(|bytes| says_all(&bytes)));
     let named = to_disk(&sure).and_then(|()| if all { std::fs::rename(&sure, beside(path, FLUSHED)) } else { Ok(()) });
     // Two names of one file are not renamed over each other.
