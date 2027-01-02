@@ -145,6 +145,8 @@ pub(crate) const CUT: &str = "Git was stopped at its time limit as it went on, a
 /// it, as another Git had the index or a file was in its way: it would go on
 /// without it.
 pub(crate) const NOT_BEGUN: &str = "Git stopped before the next commit of its list and did not apply it: going on from here would leave it out. Apply that one in Terminal first (git status, git log, git cherry-pick or git revert), then go on there.";
+/// The name of what `merge --autostash` put aside, until the merge ends.
+const AUTOSTASH: &str = "MERGE_AUTOSTASH";
 /// An abort that failed, or was stopped at its time limit in the middle of
 /// setting files back, which only Terminal can finish.
 const BACK_FAILED: &str = "Git did not abort, or was stopped in the middle of it, so some files may be set back and others not. Look at the folder in Terminal: git status says where it is.";
@@ -1144,7 +1146,17 @@ pub(crate) fn abort(preview: Resume) -> Result<String> {
         return Err(IN_THE_WAY);
     }
     let verb = preview.operation.word();
-    update(onward(&root)?.args(["-c", "core.hooksPath=/dev/null", verb, "--abort"]), None, 60, BACK_FAILED)?;
+    // What Git stashed by itself before a merge has one name, which an abort takes
+    // away before it wants the index. Where Git came no further, as another had
+    // that, the next abort needs the name again: it alone leads to those changes.
+    let stashed = read(&root, &["rev-parse", "--quiet", "--verify", AUTOSTASH]);
+    let went = update(onward(&root)?.args(["-c", "core.hooksPath=/dev/null", verb, "--abort"]), None, 60, BACK_FAILED);
+    if let (Err(_), Ok(id)) = (went, &stashed)
+        && paused(&root).operation == Some(Operation::Merge)
+    {
+        let _ = update(command(&root)?.args(["update-ref", AUTOSTASH, id.trim()]), None, 10, BACK_FAILED);
+    }
+    went?;
     if paused(&root).operation.is_some() {
         return Err(BACK_FAILED);
     }

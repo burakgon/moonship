@@ -1757,6 +1757,38 @@ fn a_cherry_pick_that_finds_the_index_taken_on_its_way_leaves_no_commit_out() {
     });
 }
 
+/// What Git stashed by itself before a merge is under one name, and an abort takes
+/// that away before it wants the index: where another Git has it, the changes
+/// would be in no file and in no list.
+#[test]
+fn an_abort_that_finds_the_index_taken_gives_back_what_git_had_stashed_before_the_merge() {
+    isolated(|repo, root| {
+        quiet(repo);
+        allowed_in_git(repo);
+        repo.git(&["config", "merge.autostash", "true"]);
+        for name in ["a", "mine"] {
+            repo.save(name, "base\n");
+        }
+        repo.git(&["add", "a", "mine"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["checkout", "-qb", "from"]);
+        repo.save("a", "theirs\n");
+        repo.git(&["commit", "-qam", "theirs"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        repo.save("a", "ours\n");
+        repo.git(&["commit", "-qam", "ours"]);
+        repo.save("mine", "not committed\n");
+        assert!(!typed(repo, &["merge", "from"]).status.success());
+        assert_eq!(fs::read_to_string(repo.0.join("mine")).unwrap(), "base\n");
+        let lock = repo.0.join(".git/index.lock");
+        fs::write(&lock, "").unwrap();
+        assert!(resume_preview(root).and_then(abort).is_err());
+        fs::remove_file(&lock).unwrap();
+        assert_eq!(resume_preview(root).and_then(abort), Ok("Aborted the merge.".into()));
+        assert_eq!(fs::read_to_string(repo.0.join("mine")).unwrap(), "not committed\n");
+    });
+}
+
 /// As `a_second_continue_after_one_cut_at_its_time_limit_leaves_no_commit_out`,
 /// where Git was stopped while it left out a commit that brings nothing.
 #[test]
