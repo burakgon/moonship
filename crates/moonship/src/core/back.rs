@@ -65,6 +65,8 @@ pub(super) struct Back {
     tried: restore::Each,
     /// Since when some are on their way.
     since: Option<Instant>,
+    /// What waited as this Core began: nothing else comes back here.
+    waited: Option<waits::Waited>,
     /// The layout with which Cores ended one after the other, as it was handed
     /// to this one, which begins without. Until this one has come up, the next
     /// gets that, and the file stays as it is: it may not have been for that.
@@ -554,7 +556,8 @@ impl Core {
     /// list for it.
     fn see_waits(&mut self) -> Waits {
         let Some(path) = &self.restore_path else { return Waits::default() };
-        let waits = waits::waits(path, self.owner, &self.back.took);
+        let mut waits = waits::waits(path, self.owner, &self.back.took);
+        waits.of_before(path, &mut self.back.waited);
         self.back.took.clone_from(&waits.took);
         self.projects.none_waits();
         for session in waits.sessions.iter().filter(|session| !session.lives) {

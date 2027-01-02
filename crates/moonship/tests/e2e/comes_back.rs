@@ -42,6 +42,37 @@ fn tabs_opened_before_restore_survive_a_second_restart_too() {
     assert_eq!(restored.lines().count(), 3, "{}", ms.ok(&["layout"]));
 }
 
+/// Two computers can have one home, and neither sees what runs on the other. With
+/// every connection of a window each brought back what was open on the other,
+/// and the copies the next time: two agents in one conversation, then four.
+#[test]
+fn what_another_computer_with_this_home_opens_is_not_brought_back_here() {
+    let ms = Moonship::new();
+    let path = ms.dir.join("state/restore");
+    // As the Core there writes it: no process here has the number of its Keeper.
+    let writes_there = |id: &str, name: &str| {
+        ms.ok(&["rename", id, name]);
+        let of = |bytes: &[u8]| bytes.windows(name.len()).any(|word| word == name.as_bytes());
+        assert!(comes(|| fs::read(&path).is_ok_and(|held| of(&held))));
+        let mut held = fs::read(&path).unwrap();
+        held[5..9].copy_from_slice(&i32::MAX.to_le_bytes());
+        fs::write(ms.dir.join("there"), &held).unwrap();
+        fs::rename(ms.dir.join("there"), &path).unwrap();
+    };
+    let first = ms.open(&["cat"]);
+    writes_there(&first, "the first there");
+    assert_eq!(ms.ok(&["restore"]), "", "it was opened there once this one had begun");
+    // What is there as one begins may be of before, and comes back once.
+    ms.reboot();
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 1);
+    let second = ms.open(&["cat"]);
+    for name in ["the second there", "the second there once more"] {
+        writes_there(&second, name);
+        assert_eq!(ms.ok(&["restore"]), "", "{name}");
+    }
+    assert_eq!(ms.ok(&["layout"]).lines().count(), 2);
+}
+
 #[test]
 fn a_temporarily_unreadable_layout_survives_startup() {
     let ms = saved_pair();

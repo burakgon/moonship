@@ -25,6 +25,7 @@ So a tab of before is at no moment nowhere:
 
 - A version of before reads the file that lies in its place, and nothing in `restore.waits/`. Who goes back while tabs wait there has them again after the next update. Those of them that were back by then are not among them.
 - Two Keepers that run at the same time, as where the folder with the socket of the first was taken away, write over each other no more: each puts the other’s file aside, and the tabs of one that lives are brought back by nobody.
+- Two computers can have one home, and neither sees the Keeper of the other. So a Core brings back what waited as it began, and nothing that comes to it later: that is open over there, and with each connection of a window it would be opened here once more. What is open there as a Core begins it takes for tabs of before, once, as every version did.
 - Bringing back asks the Keeper twice more than before for each tab. With forty tabs that is a few milliseconds.
 - A Keeper of before 0.62, which runs on after an update until its programs have ended, opens them one by one as it did.
 - `fall.rs` lets a test end a process, or have the disk refuse, at any one step in which a file changes. `tests/e2e/every_step.rs` brings a person’s tabs back with an end at each of these steps, of the Core alone and of everything at once.

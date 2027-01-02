@@ -94,6 +94,41 @@ pub struct Waits {
     pub took: Took,
 }
 
+/// What waited as a Core began.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Waited {
+    these: BTreeSet<(Owner, u32)>,
+    /// Those whose Keeper was seen to run here: once it has ended, all that it
+    /// had by then waits.
+    here: BTreeSet<Owner>,
+}
+
+impl Waits {
+    /// Leaves of it what waited at `path` as a Core began, which `waited` says
+    /// from its first look on. What comes to it later is open on another computer
+    /// that has the same home, whose Keeper nobody here sees run: one that has
+    /// ended opens nothing. Until all of it could be looked at once, as on a disk
+    /// that is there a moment later, any of it may be of before.
+    pub fn of_before(&mut self, path: &Path, waited: &mut Option<Waited>) {
+        let first = waited.is_none();
+        if first && !(self.unread.is_empty() && path.parent().is_some_and(Path::is_dir)) {
+            return;
+        }
+        let waited = waited.get_or_insert_default();
+        for session in &mut self.sessions {
+            let (owner, ids) = (session.saved.owner, session.saved.layout.terminals());
+            if session.lives {
+                waited.here.insert(owner);
+            } else if first {
+                waited.these.extend(ids.into_iter().map(|id| (owner, id)));
+            } else if !waited.here.contains(&owner) {
+                ids.into_iter().filter(|id| !waited.these.contains(&(owner, *id))).for_each(|id| session.saved.layout.remove(id));
+            }
+        }
+        self.sessions.retain(|session| !session.saved.layout.terminals().is_empty());
+    }
+}
+
 /// What waits beside the file at `path`, for the Keeper `mine`, which took in
 /// `took` by now.
 pub fn waits(path: &Path, mine: Owner, took: &Took) -> Waits {
@@ -634,6 +669,45 @@ mod tests {
         });
         let there = ["restore", "restore.flushed"].map(String::from).to_vec();
         assert_eq!(done.join().unwrap(), (Ok(()), (there, Some(vec![1, 2, 3]))));
+    }
+
+    /// Two computers can have one home, and neither sees what runs on the other.
+    #[test]
+    fn what_comes_to_it_once_a_core_looked_is_open_elsewhere_and_waits_for_nobody() {
+        let path = lab("elsewhere");
+        let folder = path.parent().unwrap().to_owned();
+        let mut waited = None;
+        let mut looks = || {
+            let mut waits = waits(&path, MINE, &Took::new());
+            waits.of_before(&path, &mut waited);
+            waits.sessions.iter().map(|session| (session.saved.owner.0, session.saved.layout.terminals())).collect::<Vec<_>>()
+        };
+        // On a disk that comes a moment later, or reads then.
+        std::fs::remove_dir(&folder).unwrap();
+        assert_eq!(looks(), []);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(looks(), []);
+        std::fs::remove_dir(&path).unwrap();
+        write(&path, &tabs(BEFORE, &[1, 2], &[])).unwrap();
+        assert_eq!(looks(), [(50, vec![1, 2])]);
+        // It opens one more there, and then another one begins.
+        write(&path, &tabs(BEFORE, &[1, 2, 3], &[])).unwrap();
+        assert_eq!(looks(), [(50, vec![1, 2])]);
+        super::write(&path, LATER, &path, &tabs(LATER, &[1], &[])).unwrap();
+        assert_eq!(looks(), [(50, vec![1, 2])]);
+        // None of it is lost to the next Core.
+        assert_eq!(told(&path), [(50, vec![1, 2, 3]), (80, vec![1])]);
+        // One that ran here, whose folder with the socket was taken away, had
+        // one more by its end.
+        let mut keeper = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        let here = (keeper.id(), crate::sys::process(keeper.id() as crate::sys::Pid).unwrap().started);
+        super::write(&path, here, &path, &tabs(here, &[1], &[])).unwrap();
+        assert_eq!(looks().last(), Some(&(here.0, vec![1])));
+        super::write(&path, here, &path, &tabs(here, &[1, 2], &[])).unwrap();
+        keeper.kill().and_then(|()| keeper.wait()).unwrap();
+        assert_eq!(looks(), [(50, vec![1, 2]), (here.0, vec![1, 2])]);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// The power goes as the next Keeper has written its first file, and nothing
