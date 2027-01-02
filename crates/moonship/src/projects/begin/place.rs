@@ -372,10 +372,12 @@ pub(super) fn asks(id: &str) -> Result<Option<Record>, String> {
 }
 
 /// The order of the clone `id` in the place of one that is damaged, as far as
-/// the clone's own file tells it: one that asks.
+/// the clone's own file tells it: one that asks. That one is kept beside, as
+/// what was written for a start may be in it and nowhere else.
 fn anew(id: &str, key: &str) -> Result<Option<Record>, String> {
     let at = || super::super::tools::tilde(&cloning::jobs().unwrap_or_default().join(id));
     let Some(job) = Job::known(id).map_err(|e| format!("Cannot read {}: {e}.", at()))? else { return Ok(None) };
+    Record::beside(key, "").map(|damaged| crate::store::Store::new(&damaged).aside()).transpose()?;
     let mut record = Record::new(key, "");
     record.set("id", id);
     record.set("folder", job.folder.as_str());

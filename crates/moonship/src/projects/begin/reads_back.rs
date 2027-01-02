@@ -63,6 +63,7 @@ fn a_clone_whose_order_is_damaged_asks_once() {
                 let asks = place::asks(&id).unwrap().unwrap_or_else(|| panic!("nobody is asked: {left:?}"));
                 assert_eq!(["id", "folder", "address"].map(|word| asks.str(word).to_owned()), [&*id, "/work/gum", "github.com/charmbracelet/gum"]);
             }
+            assert_eq!(std::fs::read(lab.join("state/restore.projects.begun").join(format!("{key}.aside-1"))).unwrap(), left);
             Record::change(&key, |record| record.set("asks", false)).unwrap();
             assert!(place::asks(&id).unwrap().is_none(), "{left:?}");
         }
