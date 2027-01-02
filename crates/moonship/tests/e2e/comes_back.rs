@@ -377,6 +377,46 @@ fn tabs_that_the_computer_has_no_terminal_for_wait_until_it_has() {
     assert!(comes(|| !told().contains("not back yet") && fs::read_dir(ms.dir.join("state/restore.waits")).map_or(true, |all| all.count() == 0)), "{}", told());
 }
 
+/// Right after the start of a computer, where much begins at once: the window shows
+/// the tabs before the Keeper has opened all of them, and a person closes one. It
+/// came back with the next start where there was no Terminal for it, or the Core
+/// ended before the last of them was there.
+#[test]
+fn a_tab_that_is_closed_as_it_comes_back_stays_closed() {
+    for falls in [false, true] {
+        let ms = Moonship::with_agents();
+        for name in ["the first", "closed", "the last"] {
+            let id = ms.open(&["cat"]);
+            ms.ok(&["rename", &id, name]);
+        }
+        assert!(comes(|| kept_of(&ms).contains("the last")));
+        ms.reboot();
+        let most = if falls { "9" } else { "1" };
+        assert!(ms.command(&["layout"]).env("MOONSHIP_TEST_TERMINALS", most).output().unwrap().status.success());
+        let keeper = fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+        let signal = |signal: &str| assert!(Command::new("kill").args([signal, keeper.trim()]).status().unwrap().success());
+        signal("-STOP");
+        let ids = ms.ok(&["restore"]);
+        ms.ok(&["close", ids.lines().nth(1).unwrap()]);
+        let told = || ms.ok(&["list", "notifications", "--json"]);
+        if falls {
+            let core = ms.core_pid();
+            assert!(Command::new("kill").args(["-9", core.trim()]).status().unwrap().success());
+            signal("-CONT");
+            assert!(comes(|| ms.core_pid() != core));
+            assert_eq!(ms.ok(&["restore"]), "", "{}", with_names(&ms));
+        } else {
+            signal("-CONT");
+            assert!(comes(|| told().contains("not back yet")));
+            assert!(told().contains("1 tab is not back yet"), "{}", told());
+        }
+        ms.reboot();
+        assert_eq!(ms.ok(&["restore"]).lines().count(), 2, "{}", with_names(&ms));
+        assert!(!with_names(&ms).contains("closed"), "{}", with_names(&ms));
+        assert!(comes(|| fs::read_dir(ms.dir.join("state/restore.waits")).map_or(true, |all| all.count() == 0)));
+    }
+}
+
 /// As from a phone, before a window asks for the tabs: the conversation is open
 /// by then, and a second agent in it would write into the words of the first.
 #[test]

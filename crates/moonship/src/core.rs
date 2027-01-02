@@ -3041,6 +3041,7 @@ impl Core {
         if let Some(sleeper) = self.terminals.get_mut(&id).and_then(|t| t.rest.sleeper.take()) {
             sleeper.forget();
         }
+        self.closes_as_it_comes(id);
         self.layout.consultations.ended(id, true);
         self.output_ended(id);
         let Some(t) = self.terminals.remove(&id) else { return };

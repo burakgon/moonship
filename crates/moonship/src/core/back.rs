@@ -957,6 +957,17 @@ impl Core {
         }
     }
 
+    /// Terminal `id` is closed. One of before that had not arrived is not to come
+    /// back once more for that, whatever becomes of the others: whoever closed it
+    /// is through with it.
+    pub(super) fn closes_as_it_comes(&mut self, id: u32) {
+        let Some(was) = self.back.plan.iter().find(|(_, new)| **new == id).map(|(was, _)| *was) else { return };
+        self.back.plan.remove(&was);
+        self.back.takes([was]);
+        self.see_waits();
+        self.keeper_answered();
+    }
+
     /// What was to run in Terminal `id`, which came back, could not be started,
     /// for `reason`: its agent sleeps there instead and says so. What cannot
     /// sleep, as a shell or a chat, waits on where it was: a tab without a
