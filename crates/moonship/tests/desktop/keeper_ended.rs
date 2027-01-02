@@ -63,7 +63,7 @@ fn said(scene: &str) -> Vec<&str> {
 
 /// The tabs of the strip by the words on them, once each: the panes of one
 /// tab all tell of it.
-fn names(scene: &str) -> Vec<String> {
+pub(super) fn names(scene: &str) -> Vec<String> {
     let mut names: Vec<String> = scene.lines().filter(|line| line.starts_with("tab ")).filter_map(|line| line.splitn(8, ' ').nth(7)).map(str::to_owned).collect();
     names.dedup();
     names
@@ -243,7 +243,7 @@ fn begun_by_a_command(host: &Client) {
 }
 
 /// How many tabs its Core has.
-fn tabs(host: &Client) -> usize {
+pub(super) fn tabs(host: &Client) -> usize {
     host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count()
 }
 

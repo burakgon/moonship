@@ -69,6 +69,8 @@ mod handing;
 mod going_over;
 #[path = "heard_by.rs"]
 mod heard_by;
+#[path = "keeper_by_chance.rs"]
+mod keeper_by_chance;
 #[path = "keeper_ended.rs"]
 mod keeper_ended;
 #[path = "keys.rs"]
