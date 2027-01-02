@@ -283,6 +283,27 @@ fn an_app_that_ends_twice_as_it_opens_has_a_window_the_third_time_and_says_why_n
     assert!(has(&mut app, &format!("\npane {id} ")) && !described_text(&mut app).contains("start-plain"), "{}", described_text(&mut app));
 }
 
+/// What a person opens from one is what they go to: it comes in front, and has
+/// what they typed meanwhile.
+#[test]
+fn what_is_opened_from_a_window_that_opened_plain_comes_in_front_and_takes_what_is_typed() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    for _ in 0..2 {
+        let mut falls = counted(&ms, "60000");
+        falls.env("MOONSHIP_CRASH", "app-whole");
+        assert!(!falls.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap().success());
+    }
+    let mut app = opens(&mut counted(&ms, "60000"));
+    assert!(comes(|| described_text(&mut app).contains("\nstart-plain ")), "{}", described_text(&mut app));
+    assert_eq!(app.ask("new-terminal"), "ok");
+    assert_eq!(app.ask("paste typed-at-once"), "ok");
+    let front = |app: &mut AppWindow| described_text(app).lines().find_map(|line| line.strip_prefix("pane ")?.split(' ').next().map(str::to_owned));
+    assert!(comes(|| front(&mut app).is_some_and(|front| front != id && shows(&ms, &front, "typed-at-once") == 1)), "{}", described_text(&mut app));
+    let view = described_text(&mut app);
+    assert!(!view.contains("start-plain") && !view.contains("opening "), "{view}");
+}
+
 /// One that stood has made good what was before, and a plain one leads back to
 /// all of it.
 #[test]

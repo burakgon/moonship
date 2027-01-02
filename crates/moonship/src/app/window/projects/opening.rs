@@ -1459,6 +1459,11 @@ impl Viewer {
             view.request_frame();
         } else if job.expected(focus) || focus == Some(target) {
             self.project_actions.opening = Some(job);
+            // What comes in front at the Core stays out of a window that opened
+            // plain: what was opened from it is gone to here, once it is listed.
+            if there == Some(true) && self.bar.as_ref().is_some_and(|bar| bar.plain) {
+                self.look_at(view, target);
+            }
         } else {
             self.opening_left(view, job);
         }
