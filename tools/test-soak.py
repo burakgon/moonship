@@ -474,7 +474,9 @@ class Computer:
 
     def do_leave(self):
         """A person ends one: it is not to come back."""
-        runs = self.agents()
+        # One whose Terminal was closed a moment ago may be there yet.
+        there = set(self.terminals())
+        runs = {id: path for id, path in self.agents().items() if id in there}
         if not runs:
             return None
         id = self.dice.choice(sorted(runs))
