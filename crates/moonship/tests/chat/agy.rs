@@ -432,9 +432,10 @@ fn of_two_antigravities_in_one_tab_the_one_in_front_comes_back() {
         ms.ok(&["write", &id, "agy\r"]);
         ms.wait_for_screen(&id, |rows| rows.iter().filter(|row| row.trim() == "Stand-in Antigravity in a terminal").count() == n);
     };
-    // Whether the file of the tabs names the conversation in which that was said.
+    // Whether the file of the tabs names the conversation in which that was said,
+    // which is on the disk only a moment after it is on the screen.
     let kept = |words: &str| {
-        let all = std::fs::read_dir(ms.dir.join("home/.gemini/antigravity-cli/conversations")).unwrap().map(|entry| entry.unwrap().path());
+        let all = std::fs::read_dir(ms.dir.join("home/.gemini/antigravity-cli/conversations")).into_iter().flatten().map(|entry| entry.unwrap().path());
         let its = all.filter(|path| std::fs::read_to_string(path).is_ok_and(|said| said.contains(words))).find_map(|path| Some(path.file_stem()?.to_str()?.to_owned()));
         let file = std::fs::read(ms.dir.join("state/restore")).unwrap_or_default();
         its.is_some_and(|its| String::from_utf8_lossy(&file).contains(&its))
