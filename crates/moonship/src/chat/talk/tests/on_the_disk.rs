@@ -250,6 +250,25 @@ fn changing_a_terminal_session_keeps_both_saved_drafts() {
     assert!(found.contains("already here") && found.contains("just typed"), "on reopen {both:?}, saved {:?} {:?}", saved(a), saved(b));
 }
 
+/// A picture that stands in the field before a word was written goes along as
+/// words do, and is not gone for those that were left there.
+#[test]
+fn changing_a_terminal_session_keeps_the_files_that_stand_in_the_field_alone() {
+    let (a, b) = ("left-picture", "returned-to-words");
+    let mut d = Taker::default();
+    let mut other = beside(b, &[]);
+    assert!(ask(&mut other, &mut d, r#"{"do":"draft","key":"b","text":"already here"}"#).flag("ok"));
+    drop(other);
+    let mut active = beside(a, &[]);
+    assert!(ask(&mut active, &mut d, r#"{"do":"draft","key":"a","text":"","files":[{"path":"/work/pasted.png","name":"pasted.png"}]}"#).flag("ok"));
+    active.head.set("session", b);
+    active.another_began(b, true);
+    active.take_unsent_anew();
+    let draft = active.draft.clone().unwrap();
+    let files: Vec<_> = draft.arr("files").iter().filter_map(|file| file.str("path")).collect();
+    assert_eq!((draft.str("text"), files), (Some("already here"), vec!["/work/pasted.png"]), "{}", draft.text());
+}
+
 /// What waits is where it was, and held, where the next of it cannot be kept as
 /// it goes: none goes in its place, and nothing is there twice once it can.
 #[test]

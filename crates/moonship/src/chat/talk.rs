@@ -3871,7 +3871,7 @@ impl Talk {
     /// them. The files sent for them went with that chat. One that is not
     /// followed and has words already leaves them where they are.
     fn take_draft(&mut self, before: &str) {
-        let (own, follows) = (self.draft.clone().filter(says_something), self.files.is_some());
+        let (own, follows) = (self.draft.clone().filter(has_something), self.files.is_some());
         if own.is_some() && !follows {
             return;
         }
