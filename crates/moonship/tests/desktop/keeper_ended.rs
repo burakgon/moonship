@@ -182,11 +182,42 @@ fn a_keeper_killed_twice_in_a_minute_is_not_begun_over_and_over() {
     watch(&mut app, "the card once more", |scene| scene.contains(CARD) && names(scene) == ["Server"]);
 }
 
+/// By then a phone that comes back, or a command, may have begun another. It was
+/// not asked for the tabs before the minute was over: who went to this computer
+/// from another one saw its projects without a tab, and not a word about it.
+#[test]
+fn a_keeper_that_something_else_begins_within_that_minute_has_the_tabs_at_once() {
+    for behind in [false, true] {
+        let pair = Pair::new();
+        let mut app = super::computers::both(&pair);
+        kill_keeper(&pair.here);
+        watch(&mut app, "the card that says what happened", |scene| scene.contains(CARD));
+        app.click("ended ok");
+        let second = kill_keeper(&pair.here);
+        watch(&mut app, "the word that it has ended", |scene| scene.contains("\nbutton begin "));
+        if behind {
+            app.back_to("studio.Atlas");
+            see(&mut app, "active-computer studio ");
+        }
+        until(|| !runs(&second));
+        let since = Instant::now();
+        begun_by_a_command(&pair.here);
+        watch(&mut app, "the card once more", |scene| scene.contains(CARD));
+        assert!(since.elapsed() < Duration::from_secs(30), "behind {behind}: after {:?}", since.elapsed());
+        until(|| tabs(&pair.here) == 2);
+    }
+}
+
 /// Begins one as a phone that comes back does, or any command: no tab is asked
 /// for. The Core of the one before takes its line for a moment still, and answers
 /// nothing.
 fn begun_by_a_command(host: &Client) {
     until(|| host.run(&["layout"]).status.success());
+}
+
+/// How many tabs its Core has.
+fn tabs(host: &Client) -> usize {
+    host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count()
 }
 
 /// The window with one tab, whose Keeper was killed, and the next one with that
@@ -252,7 +283,6 @@ fn a_keeper_that_something_else_begins_in_that_moment_has_the_tabs_too() {
 #[test]
 fn a_keeper_that_something_else_begins_behind_another_computer_has_the_tabs_too() {
     let pair = Pair::new();
-    let tabs = |host: &Client| host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
     let (mut app, list) = super::computers::both_and_list(&pair);
     app.back_to("studio.Atlas");
     see(&mut app, "active-computer studio ");

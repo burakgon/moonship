@@ -44,6 +44,9 @@ struct Seen {
     /// gone before the window was at it; and the pause after that.
     again: Option<Instant>,
     pause: Duration,
+    /// The one that runs and was asked for the tabs in vain: it is asked once
+    /// more after the pause.
+    failed: Option<Keeper>,
     /// It was said why the next one does not begin.
     told: bool,
 }
@@ -85,7 +88,7 @@ impl Viewer {
         if there && (front || seen.step == Step::Returns) && next.is_some_and(|route| !route.same(&seen.route)) {
             return self.keeper_back(view);
         }
-        let (step, since, again) = (seen.step, seen.since, seen.again);
+        let (step, since, again, failed) = (seen.step, seen.since, seen.again, seen.failed);
         match step {
             Step::Rests => match REST.checked_sub(since.elapsed()) {
                 Some(left) => view.waker().wake_after(left + Duration::from_millis(1)),
@@ -94,9 +97,9 @@ impl Viewer {
                     self.begin_keeper(view);
                 }
             },
-            // Begun by another program meanwhile, as by a command. Or it is
-            // time to try once more.
-            Step::Waits if again.map_or_else(|| Keeper::current().is_ok(), |at| at <= Instant::now()) => self.begin_keeper(view),
+            // Begun by another program meanwhile, as by a command: it has no tab
+            // before it is asked. Or it is time to try once more.
+            Step::Waits if again.is_some_and(|at| at <= Instant::now()) || Keeper::current().is_ok_and(|now| failed != Some(now)) => self.begin_keeper(view),
             // It ended too, before the window was at it. One that was shut down
             // meanwhile is waited for here as well. And where a phone or a
             // command began another by now, that one is asked for the tabs.
@@ -130,7 +133,7 @@ impl Viewer {
         if again.is_some() {
             view.waker().wake_after(SOON + Duration::from_millis(1));
         }
-        self.ended.seen = Some(Seen { route, since: Instant::now(), step, held: held.len(), shells, killed, again, pause: PAUSE, told: false });
+        self.ended.seen = Some(Seen { route, since: Instant::now(), step, held: held.len(), shells, killed, again, pause: PAUSE, failed: None, told: false });
         view.request_frame();
     }
 
@@ -169,6 +172,7 @@ impl Viewer {
         view.waker().wake_after(seen.pause + Duration::from_millis(1));
         seen.pause = (2 * seen.pause).min(LONGEST);
         if let Err(why) = begun {
+            seen.failed = Keeper::current().ok();
             // The word at the window's bottom goes on to say it.
             if !std::mem::replace(&mut seen.told, true) {
                 self.failed_where_asked(view, asked, format!("Moonship’s background program does not start: {why}"));
