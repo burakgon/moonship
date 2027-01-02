@@ -645,15 +645,17 @@ impl Connection {
         }
     }
 
-    /// Whether `keeper`, whose Core said on this line that the tabs are back, is
-    /// there to have them. That of one that is just ending has all of them still,
-    /// says so and ends. One that ends after this is known to have: the window
-    /// goes over to the next, which brings them back.
-    fn stands(&self, keeper: Option<bridge::Keeper>, line: &UnixStream) -> bool {
-        match keeper {
-            Some(keeper) => keeper.lives() && *self.0.keeper.get_or_init(|| keeper) == keeper,
+    /// Whether the Keeper whose Core said on this line that the tabs are back is
+    /// there to have them, where `before` was named as it was asked. That of one
+    /// that is just ending has all of them still, says so and ends. One that ends
+    /// after this is known to have: the window goes over to the next, which brings
+    /// them back.
+    fn stands(&self, before: Option<bridge::Keeper>, line: &UnixStream) -> bool {
+        match cli::answered_by(line, before) {
+            Ok(Some(keeper)) => *self.0.keeper.get_or_init(|| keeper) == keeper,
             // None that runs is named, as on a full disk.
-            None => !cli::ends_now(line),
+            Ok(None) => true,
+            Err(_) => false,
         }
     }
 

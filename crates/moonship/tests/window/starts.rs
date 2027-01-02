@@ -185,6 +185,35 @@ fn a_start_on_the_core_of_a_keeper_that_has_just_ended_has_its_tabs_of_the_next_
     }
 }
 
+/// A Keeper is reached a moment before it has written its name, and until then
+/// the file names the one before. Another process can have the number of that
+/// one by now: the window took it for its Keeper, and had no list for good.
+#[test]
+fn a_start_on_a_keeper_that_has_yet_to_write_its_name_takes_nobody_else_for_it() {
+    let ms = Moonship::new();
+    waits_to_be_back(&ms);
+    ms.ok(&["layout"]);
+    let front = Front::new(&ms, Rule::Holds(restore));
+    let name = front.run.join("keeper.pid");
+    let its_own = fs::read(&name).unwrap();
+    let mut other = Command::new("sleep").arg("600").spawn().unwrap();
+    fs::write(&name, other.id().to_string()).unwrap();
+    // It is there by the time at which its Core answers, and the window opens
+    // after that.
+    let mut app = std::thread::scope(|beside| {
+        beside.spawn(|| {
+            assert!(comes(|| front.met() == 1));
+            fs::write(&name, its_own).unwrap();
+            front.is(Rule::Passes);
+        });
+        opens(&mut front.app(&ms))
+    });
+    let there = comes(|| described_text(&mut app).contains("\npane "));
+    let _ = (other.kill(), other.wait());
+    assert!(there, "{}", described_text(&mut app));
+    is_as_it_was(&ms, &mut app, &its_tab(&ms));
+}
+
 #[test]
 fn a_socket_that_nobody_listens_on_is_made_anew() {
     let ms = Moonship::new();

@@ -292,7 +292,7 @@ pub fn answered_by(core: &UnixStream, before: Option<Keeper>) -> io::Result<Opti
 /// Whether the Core that said on this line that no tab waits ends now. That of
 /// a Keeper that is just ending has all its tabs still, and the next one brings
 /// every one of them back.
-pub fn ends_now(core: &UnixStream) -> bool {
+fn ends_now(core: &UnixStream) -> bool {
     let (until, mut left) = (Instant::now() + ENDS_WITHIN, ENDS_WITHIN);
     let mut line = [sys::PollFd { fd: core.as_raw_fd(), events: sys::POLLIN, revents: 0 }];
     // It says nothing more on it by itself: what comes is its end.
