@@ -622,6 +622,18 @@ mod tests {
         read(path).map(|saved| saved.layout.terminals())
     }
 
+    /// Another process gave it that name in this moment.
+    #[test]
+    fn a_file_is_not_copied_into_itself() {
+        let lab = folder("itself");
+        let (path, to) = (lab.join("restore"), lab.join("restore.flushing"));
+        std::fs::write(&path, "tabs").unwrap();
+        name_too(&path, &to).unwrap();
+        assert_eq!(name_too(&path, &to).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!([&path, &to].map(|file| std::fs::read(file).unwrap()), [b"tabs", b"tabs"]);
+        std::fs::remove_dir_all(lab).unwrap();
+    }
+
     #[test]
     fn what_a_power_cut_left_empty_or_short_is_read_as_it_was_flushed_last() {
         let dir = folder("cut");

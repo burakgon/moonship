@@ -12,7 +12,7 @@
 //! Nothing of it is moved by a start alone. A Core that comes up and ends again
 //! leaves all as it was.
 
-use super::{FLUSHED, Found, Owner, Took, beside, flush_file, flush_folder, look, rename, set_aside};
+use super::{FLUSHED, Found, Owner, Took, beside, flush_file, flush_folder, look, name_too, rename, set_aside};
 use crate::fall;
 use crate::store::free_aside;
 use std::collections::BTreeSet;
@@ -294,11 +294,9 @@ fn waits_too(path: &Path, mine: Owner) -> io::Result<bool> {
 fn twice(from: &Path, to: &Path) -> io::Result<()> {
     fall::step("put aside", from)?;
     let _ = std::fs::remove_file(to);
-    match std::fs::hard_link(from, to) {
+    match name_too(from, to) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        // Not every file system gives a file two names.
-        Err(_) => std::fs::copy(from, to).and_then(|_| flush_file(to)),
-        Ok(()) => Ok(()),
+        named => named,
     }
 }
 

@@ -320,12 +320,11 @@ pub(super) fn begin_without(list: &Path, unread: &Path, copy: Option<&[u8]>) -> 
 fn put_aside(list: &Path, files: &[PathBuf]) -> io::Result<String> {
     let taken = |ending: &str| FILES.iter().flat_map(|file| [(*file).to_owned(), format!("{file}{}", restore::FLUSHED)]).any(|file| beside(list, &format!("{file}{ending}")).symlink_metadata().is_ok());
     let ending = (1u32..).map(|n| format!(".aside-{n}")).find(|ending| !taken(ending)).unwrap_or_default();
-    // Not every file system gives a file two names.
-    let copied = |file: &PathBuf| std::fs::copy(file, beside(file, &ending)).and_then(|_| restore::flush_file(&beside(file, &ending)));
-    let put = |file: &PathBuf| std::fs::hard_link(file, beside(file, &ending)).or_else(|_| copied(file));
-    if let Err(e) = files.iter().try_for_each(put) {
-        files.iter().for_each(|file| drop(std::fs::remove_file(beside(file, &ending))));
-        return Err(e);
+    for (n, file) in files.iter().enumerate() {
+        if let Err(e) = restore::name_too(file, &beside(file, &ending)) {
+            files[..n].iter().for_each(|file| drop(std::fs::remove_file(beside(file, &ending))));
+            return Err(e);
+        }
     }
     Ok(ending)
 }

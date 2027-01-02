@@ -328,15 +328,18 @@ impl Store {
     /// a second, and each time for this first.
     pub fn aside(&self) -> Result<PathBuf, Trouble> {
         let path = self.itself()?;
-        if let Some(has) = has_aside(&path) {
-            return Ok(has);
+        let mut tries = 1..TRIES;
+        loop {
+            if let Some(has) = has_aside(&path) {
+                return Ok(has);
+            }
+            let free = free_aside(&path);
+            match fall::step("put aside", &path).and_then(|()| restore::name_too(&path, &free)) {
+                // Another one took that name meanwhile, for this very file mostly.
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && tries.next().is_some() => {}
+                named => return named.map(|()| free).map_err(|e| Trouble::new(&self.path, Why::Unwritten(words(&e)))),
+            }
         }
-        let free = free_aside(&path);
-        // Not every file system gives a file two names. Of a copy that found no
-        // room nothing stays.
-        let copied = || std::fs::copy(&path, &free).and_then(|_| restore::flush_file(&free)).inspect_err(|_| drop(std::fs::remove_file(&free)));
-        let kept = fall::step("put aside", &path).and_then(|()| std::fs::hard_link(&path, &free).or_else(|_| copied()));
-        kept.map(|()| free).map_err(|e| Trouble::new(&self.path, Why::Unwritten(words(&e))))
     }
 
     /// The file itself: where a link leads, also one over another. A person
@@ -561,7 +564,7 @@ mod tests {
     #[test]
     fn whatever_writes_a_file_without_the_store_has_a_reason() {
         const WHY: &[(&str, &[&str])] = &[
-            ("it is a way that others go", &["projects/tools.rs", "restore.rs", "restore/waits.rs", "road/mod.rs", "runtime.rs", "store.rs", "store/whose.rs"]),
+            ("it is a way that others go", &["projects/tools.rs", "restore.rs", "road/mod.rs", "runtime.rs", "store.rs", "store/whose.rs"]),
             (
                 "it is on the disk before it has its name, or before it is told as written",
                 &["chat/export.rs", "chat/holds.rs", "chat/journal.rs", "chat/talk.rs", "chat/talk/plan_file.rs", "chat/unsent.rs", "hear/mod.rs", "mcp_list/apps.rs", "projects/actions.rs", "tasks/store.rs", "uploads.rs"],
@@ -728,6 +731,34 @@ mod tests {
             told
         });
         assert_eq!(changed.join().unwrap(), (Ok(()), "one\n".into(), Some("hal".into()), 2));
+    }
+
+    /// Both find one that does not read and put it aside under the same name: the
+    /// second one copied it into itself, and nothing of it was left.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_two_put_aside_at_once_on_a_drive_without_locks_stays() {
+        let lab = lab("no-locks-aside");
+        let store = Store::new(lab.join("notes"));
+        let begin_anew = |start: &std::sync::Barrier| {
+            crate::sys::has_no_locks();
+            start.wait();
+            store.change(|_| true, |held| {
+                let damaged = held == Some(b"damaged");
+                if damaged {
+                    store.aside()?;
+                }
+                Ok((New::Bytes([held.filter(|_| !damaged).unwrap_or_default(), b"new\n"].concat()), ()))
+            })
+        };
+        for _ in 0..100 {
+            std::fs::write(store.path(), "damaged").unwrap();
+            let start = std::sync::Barrier::new(2);
+            let told = std::thread::scope(|scope| [(); 2].map(|()| scope.spawn(|| begin_anew(&start))).map(|one| one.join().unwrap()));
+            assert_eq!((told, std::fs::read_to_string(lab.join("notes.aside-1")).unwrap()), ([Ok(()), Ok(())], "damaged".into()));
+            std::fs::read_dir(&lab).unwrap().for_each(|entry| std::fs::remove_file(entry.unwrap().path()).unwrap());
+        }
+        std::fs::remove_dir_all(lab).unwrap();
     }
 
     #[test]
