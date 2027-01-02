@@ -624,6 +624,27 @@ fn all_that_is_asked_stands_on_one_card_and_goes_from_the_chat_with_what_is_said
     assert_eq!(all.matches(&format!(r#"{{"id":"{ask}""#)).count(), 1, "{all}");
 }
 
+/// Claude draws beside a choice what it would look like, and an answer takes all
+/// that was asked back with it: more than a Mac takes of a stream in one go, 8 KB,
+/// and here more than Linux does.
+#[test]
+fn a_question_with_drawings_is_answered_from_the_chat_however_long_it_is_and_so_is_the_next() {
+    let ms = modded();
+    let (id, mut client, _) = said(&ms, &[]);
+    there(&mut client);
+    for (name, rows) in [("small", 100), ("large", 2500), ("short", 1)] {
+        let drawn = "| a row of it, as it would stand there |\\n".repeat(rows);
+        let options = ["Left", "Right", "Below"].map(|side| format!(r#"{{"label":"{side}","description":"It stands there.","preview":"{drawn}"}}"#)).join(",");
+        records(&ms, name, &[format!(r#"[{{"question":"Where does the {name} one go?","header":"Place","multiSelect":false,"options":[{options}]}}]"#)]);
+        ms.ok(&["write", &id, &format!("ask {name}\r")]);
+        let (ask, _) = raced(&mut client, "");
+        let answered = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","answers":{{"q1":["choice-2"]}}}}"#)).join("\n");
+        assert!(answered.contains(r#""ok":true"#), "{name}: {}", &answered[..answered.floor_char_boundary(2000)]);
+        client.until(|l| l.contains(&format!("Told: Where does the {name} one go? = Right")));
+        shows(&ms, &id, super::gone_back::PROMPT);
+    }
+}
+
 #[test]
 fn what_is_answered_in_the_terminal_closes_the_card_with_all_of_it_and_an_esc_there_takes_it_away() {
     let ms = modded();

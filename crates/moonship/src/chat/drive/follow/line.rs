@@ -120,6 +120,8 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
         }
         let came = (fds[1].revents != 0).then(|| listener.accept().ok()).flatten();
         let Some((mut stream, pid)) = came.and_then(|(stream, _)| sys::peer_pid(stream.as_raw_fd()).map(|pid| (stream, pid as sys::Pid))) else { continue };
+        // A Mac gives it 8 KB: with more neither end waits for the other.
+        let _ = sys::socket_buffers(stream.as_raw_fd());
         if served::asks(pid) && sys::parent(std::process::id() as sys::Pid).is_some_and(|code| below(pid, code)) {
             forms.comes(pid, stream);
         } else if reads(pid, terminal)
@@ -239,7 +241,8 @@ impl Line {
             let stream = UnixStream::connect(path).ok()?;
             // Moonship's own program, and no other in its place.
             let its = sys::peer_pid(stream.as_raw_fd()).is_some_and(|peer| peer as sys::Pid == pid && host::moonship(pid));
-            (its && stream.set_nonblocking(true).is_ok()).then_some(stream)
+            let _ = sys::socket_buffers(stream.as_raw_fd());
+            (its && stream.writes_within(Some(TAKES)).and_then(|()| stream.set_nonblocking(true)).is_ok()).then_some(stream)
         });
     }
 
@@ -325,18 +328,30 @@ impl Line {
     /// Asks the mod to do `what`, within `most` or not at all: the number its
     /// answer has. None where it is not there.
     pub(super) fn ask(&mut self, what: J, most: Duration) -> Option<u64> {
-        let stream = self.stream.as_mut()?;
         self.count += 1;
         let line = what.with("n", self.count).with("until", now_ms() + most.as_millis() as f64);
-        stream.write_all(format!("{}\n", line.text()).as_bytes()).ok()?;
-        Some(self.count)
+        self.puts(&line).then_some(self.count)
     }
 
     /// Tells the program that holds the line something of its own, which it
     /// answers with nothing: one of before gives it on to the mod, which knows
     /// no such thing.
     pub(super) fn tells(&mut self, what: &J) -> bool {
-        self.stream.as_mut().is_some_and(|stream| stream.write_all(format!("{}\n", what.text()).as_bytes()).is_ok())
+        self.puts(what)
+    }
+
+    /// Writes `what` as a line, all of it: an answer has with it what was asked,
+    /// and a draft may be long. One that is not taken in ends this stream, which
+    /// is heard as any end of it and followed by another: with half a line on
+    /// it, whatever came next would not be understood either.
+    fn puts(&mut self, what: &J) -> bool {
+        let Some(mut stream) = self.stream.as_ref() else { return false };
+        let went = stream.set_nonblocking(false).and_then(|()| stream.write_all(format!("{}\n", what.text()).as_bytes())).and_then(|()| stream.set_nonblocking(true));
+        if went.is_err() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+            let _ = stream.set_nonblocking(true);
+        }
+        went.is_ok()
     }
 }
 
@@ -448,6 +463,33 @@ mod tests {
             assert_eq!(said.num("n"), Some(self.asked as f64), "{}", said.text());
             said.str("error").map_or_else(|| Ok(said.get("ok").cloned().unwrap()), |why| Err(why.to_owned()))
         }
+    }
+
+    #[test]
+    fn what_is_asked_goes_whole_however_long_it_is_or_ends_the_line() {
+        let line = |stream: UnixStream| {
+            stream.writes_within(Some(TAKES)).and_then(|()| stream.set_nonblocking(true)).unwrap();
+            Line { stream: Some(stream), can: vec!["type".into()], ..Line::new(1) }
+        };
+        let long = J::obj().with("words", "a word ".repeat(100_000));
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let hears = std::thread::spawn(move || {
+            let (mut heard, mut all) = (Lines::default(), Vec::new());
+            while all.len() < 2 {
+                all.extend(heard.read(&mut theirs).unwrap());
+            }
+            all.iter().map(|line| J::parse(std::str::from_utf8(line).unwrap()).unwrap()).map(|said| (said.num("n"), said.str("words").map(str::len))).collect::<Vec<_>>()
+        });
+        let mut whole = line(ours);
+        assert_eq!((whole.ask(long.clone(), AGAIN), whole.ask(J::obj(), AGAIN)), (Some(1), Some(2)));
+        assert_eq!(hears.join().unwrap(), [(Some(1.0), Some(700_000)), (Some(2.0), None)]);
+        // Nobody takes it in: the line is gone, and says so.
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let mut stuck = line(ours);
+        assert!(stuck.ask(long, AGAIN).is_none() && stuck.can("type"));
+        assert_eq!(stuck.hear(), [Said::Gone]);
+        assert!(!stuck.can("type") && stuck.fd().is_none() && !stuck.tells(&J::obj()));
+        drop(theirs);
     }
 
     #[test]
