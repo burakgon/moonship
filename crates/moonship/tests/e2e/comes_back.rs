@@ -377,6 +377,33 @@ fn tabs_that_the_computer_has_no_terminal_for_wait_until_it_has() {
     assert!(comes(|| !told().contains("not back yet") && fs::read_dir(ms.dir.join("state/restore.waits")).map_or(true, |all| all.count() == 0)), "{}", told());
 }
 
+/// The row of one that is refused leaves the list with what was put away of it.
+/// Those that came waited for that to be written, five seconds long, and what a
+/// person did to them until then was gone with the power.
+#[test]
+fn what_came_back_is_kept_at_once_also_where_one_was_refused_that_was_put_away() {
+    let ms = Moonship::with_agents();
+    for name in ["the first", "put away"] {
+        let id = ms.open(&["cat"]);
+        ms.ok(&["rename", &id, name]);
+        if name == "put away" {
+            ms.ok(&["list", "snooze", &id, "+36000"]);
+        }
+    }
+    assert!(comes(|| kept_of(&ms).contains("put away")));
+    // What was put away in the last second is written as another Core takes over.
+    ms.ok(&["handoff"]);
+    ms.reboot();
+    assert!(ms.command(&["layout"]).env("MOONSHIP_TEST_TERMINALS", "1").output().unwrap().status.success());
+    ms.ok(&["restore"]);
+    assert!(comes(|| ms.ok(&["list", "notifications", "--json"]).contains("1 tab is not back yet")));
+    // It is told in the turn in which the others are taken.
+    assert!(kept_of(&ms).contains("the first"), "{}", with_names(&ms));
+    ms.reboot();
+    assert_eq!(ms.ok(&["restore"]).lines().count(), 2, "{}", with_names(&ms));
+    assert!(ms.ok(&["list", "rows"]).contains(r#""put":"snoozed""#), "{}", ms.ok(&["list", "rows"]));
+}
+
 /// Right after the start of a computer, where much begins at once: the window shows
 /// the tabs before the Keeper has opened all of them, and a person closes one. It
 /// came back with the next start where there was no Terminal for it, or the Core

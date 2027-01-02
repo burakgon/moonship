@@ -410,7 +410,13 @@ impl Core {
     /// looked again until they are.
     fn arrive(&mut self) {
         let late = self.back.since.get_or_insert_with(Instant::now).elapsed() >= AT_MOST;
-        if !self.one_opens() || late {
+        let answered = !self.one_opens();
+        if answered && !self.back.plan.is_empty() {
+            // As it is after this turn, in which the row of one that was refused
+            // may have left it.
+            self.list.settle();
+        }
+        if answered || late {
             let terminals = &self.terminals;
             let (waits, came): (BTreeMap<Was, u32>, BTreeMap<Was, u32>) = if !self.list.unwritten() || self.list.shut() && late {
                 std::mem::take(&mut self.back.plan).into_iter().partition(|(_, new)| terminals.get(new).is_some_and(|t| !t.rest.is_kept() || opens(t)))
@@ -948,13 +954,9 @@ impl Core {
     }
 
     /// The Keeper opened one more, or said that it cannot. With the last of those
-    /// that came back all of them are kept from now on, and what was theirs is
-    /// written now as it is.
+    /// that came back all of them are kept from now on.
     pub(super) fn keeper_answered(&mut self) {
-        if !self.back.plan.is_empty() && !self.one_opens() {
-            self.list.settle();
-            self.restore_changed = true;
-        }
+        self.restore_changed |= !self.back.plan.is_empty() && !self.one_opens();
     }
 
     /// Terminal `id` is closed. One of before that had not arrived is not to come
