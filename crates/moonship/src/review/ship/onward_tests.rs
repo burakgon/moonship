@@ -1746,10 +1746,7 @@ fn a_cherry_pick_that_finds_the_index_taken_on_its_way_leaves_no_commit_out() {
         assert_eq!(went, Err(paused::NOT_BEGUN));
         assert!(resume_preview(root).and_then(proceed).is_err(), "a second press went on");
         // As that says: the one by hand, and then on.
-        let until = std::time::Instant::now() + Duration::from_secs(10);
-        while repo.0.join(".git/index.lock").exists() && std::time::Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        assert!(crate::patience::comes(|| !repo.0.join(".git/index.lock").exists()));
         let two = repo.git(&["rev-parse", "from~1"]);
         assert!(typed(repo, &["cherry-pick", two.trim()]).status.success());
         assert!(typed(repo, &["cherry-pick", "--continue"]).status.success());
