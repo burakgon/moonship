@@ -3,6 +3,10 @@
 use super::*;
 use std::rc::Rc;
 
+#[path = "../../letters.rs"]
+mod letters;
+pub use letters::only_plain_letters;
+
 const UNIT: f64 = 1024.;
 library!(c"libpangocairo-1.0.so.0",
     pango_cairo_font_map_get_default() -> Ptr;
@@ -282,6 +286,7 @@ impl Font {
     }
 
     pub fn line(&self, s: &str) -> Option<Line> {
+        let s = letters::drawn(s);
         let _alone = alone();
         let bytes = s.len().try_into().ok()?;
         // SAFETY: layout takes a copy of the text and the font description.

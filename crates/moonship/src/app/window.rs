@@ -416,7 +416,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     let told = sidebar::Shared::default();
     let mut bar = Bar::new(told.clone());
     bar.away = connection.remote();
-    (bar.plain, bar.anew) = (plain, crate::update::running_bundle().is_some());
+    (bar.plain, bar.bare, bar.anew) = (plain, super::plain::bare(), crate::update::running_bundle().is_some());
     // Put away as it was left, as Rex keeps it; never in a test, which
     // must leave the user's defaults alone.
     if !control {

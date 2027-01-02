@@ -354,7 +354,7 @@ fn nothing_its_core_or_a_computer_tells_ends_the_window() {
     plays("the list", &["sidebars", "facts", "lists taken", "rows drawn", "names placed", "plain windows"], |dice| {
         let mut bar = Bar::new(Shared::default());
         // One that ended twice as it opened is told the same things as any other.
-        (bar.plain, bar.anew) = (dice.one_in(3), dice.one_in(2));
+        (bar.plain, bar.bare, bar.anew) = (dice.one_in(3), dice.one_in(2), dice.one_in(2));
         for _ in 0..1 + dice.below(5) {
             match dice.below(4) {
                 0 => {

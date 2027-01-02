@@ -781,6 +781,8 @@ pub struct Bar {
     /// Nothing comes in front before somebody goes to it, and the middle says
     /// why: of an App that twice ended as it opened (ADR-0097).
     pub plain: bool,
+    /// Its texts are drawn with plain letters alone, as that one ended too.
+    pub bare: bool,
     /// Whether the App can open itself anew.
     pub anew: bool,
     /// Whether a page such as New Work stands over the window, or it does
@@ -909,6 +911,7 @@ impl Bar {
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
             away: false,
             plain: false,
+            bare: false,
             anew: false,
             covered: Cell::new(false),
             lit: Cell::new(None),
@@ -1298,7 +1301,8 @@ impl Bar {
         let lines = |says: &str| super::tasks_page::lines_of(says, Style::Message, room, 8, self.scale);
         if self.plain_alone() {
             let again = if self.anew { "Open as Before has all of it again." } else { "Quit and open it once more, and all of it is there again." };
-            return lines(&format!("So this time it opened with the list alone: no session in front, no other window, no browser and no other computer. Nothing is lost, and what runs goes on. Press a session in the list to open it. {again}"));
+            let list = if self.bare { "the list alone, and draws a dot for each sign that is no plain letter, as one of them may have ended it. There is" } else { "the list alone:" };
+            return lines(&format!("So this time it opened with {list} no session in front, no other window, no browser and no other computer. Nothing is lost, and what runs goes on. Press a session in the list to open it. {again}"));
         }
         let Some((why, _, ways)) = self.unread_alone() else { return Vec::new() };
         // The title says that they cannot be read.
@@ -3011,6 +3015,7 @@ impl Bar {
             p.text(Rect { y: top + p.px(30.) + line * n as i32, height: line, ..area }, words, Style::Message, Align::Center, c.secondary);
         }
         let title = match self.holds {
+            _ if self.plain_alone() && self.bare => "Moonship ended each time it opened",
             _ if self.plain_alone() => "Moonship ended twice as it opened",
             _ if !says.is_empty() => "Moonship cannot read your projects",
             Holds::Workspace(_) => "Start something",
@@ -4393,9 +4398,9 @@ mod tests {
     #[test]
     fn a_plain_window_has_nothing_in_front_until_somebody_goes_to_it_and_says_why() {
         let theme = Theme::named("dark").unwrap();
-        for (anew, size) in [(true, (1280, 800)), (false, (1280, 800)), (true, (480, 420))] {
+        for (anew, bare, size) in [(true, false, (1280, 800)), (false, false, (1280, 800)), (true, false, (480, 420)), (true, true, (1280, 800)), (true, true, (480, 420))] {
             let mut bar = Bar::new(Shared::default());
-            (bar.plain, bar.anew) = (true, anew);
+            (bar.plain, bar.bare, bar.anew) = (true, bare, anew);
             // As the Core brings them back, one after the other.
             for ids in [vec![], vec![1], vec![1, 2], vec![1, 2, 3]] {
                 let mut told = lock(&bar.told);
@@ -4407,8 +4412,9 @@ mod tests {
                 assert!(bar.nothing() && bar.focus().is_none() && bar.selection().is_none(), "{ids:?}");
             }
             let says = |bar: &Bar, words: &str| bar.marks(&theme).iter().any(|mark| matches!(mark, Mark::Label { text, .. } if text == words));
-            assert!(says(&bar, "Moonship ended twice as it opened"), "{}", bar.describe());
+            assert!(says(&bar, if bare { "Moonship ended each time it opened" } else { "Moonship ended twice as it opened" }), "{}", bar.describe());
             let words = bar.middle_words().join(" ");
+            assert_eq!(words.contains("a dot for each sign that is no plain letter"), bare, "{words}");
             assert!(words.contains("what runs goes on") && words.contains("Open as Before") == anew && !words.contains('…'), "{words}");
             let offers: Vec<_> = bar.empty_buttons().into_iter().map(|(button, _)| button).collect();
             assert_eq!(offers, if anew { vec![Button::AsBefore, Button::Details] } else { vec![Button::Details] });

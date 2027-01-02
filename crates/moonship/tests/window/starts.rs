@@ -283,6 +283,43 @@ fn an_app_that_ends_twice_as_it_opens_has_a_window_the_third_time_and_says_why_n
     assert!(has(&mut app, &format!("\npane {id} ")) && !described_text(&mut app).contains("start-plain"), "{}", described_text(&mut app));
 }
 
+/// What ends it may be in the list itself: the plain one ended too then, and that
+/// one draws it with letters alone that no system stumbles over. The day after as
+/// well, with one start that ends before it and not with three.
+#[test]
+fn an_app_that_a_name_in_its_list_ends_has_a_window_with_dots_for_what_is_no_plain_letter() {
+    let ms = Moonship::new();
+    let id = ms.open(&["cat"]);
+    let orbit = ms.dir.join("Orbit 🧨");
+    fs::create_dir_all(&orbit).unwrap();
+    ms.ok(&["projects", "add", orbit.to_str().unwrap()]);
+    let falls = |stands: &str| {
+        let mut app = counted(&ms, stands);
+        app.env("MOONSHIP_TEST_ENDS_AT", "🧨");
+        app
+    };
+    let ends = |times: usize| for _ in 0..times {
+        let mut app = falls("60000").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let ended = comes(|| app.try_wait().unwrap().is_some());
+        let _ = app.kill();
+        assert!(ended && !app.wait().unwrap().success());
+    };
+    for before in [3, 1] {
+        ends(before);
+        let mut app = opens(&mut falls("300"));
+        let has = |app: &mut AppWindow, words: &str| comes(|| described_text(app).contains(words));
+        assert!(has(&mut app, "\nstart-plain ") && has(&mut app, "a dot for each sign that is no plain letter"), "{}", described_text(&mut app));
+        // A session opens from it, and the name is as it was.
+        let row = app.describe().center("workspace", "local.folder");
+        app.click_at(row);
+        assert!(has(&mut app, &format!("\npane {id} ")), "{}", described_text(&mut app));
+        assert!(ms.ok(&["projects", "list"]).contains("Orbit 🧨"), "{}", ms.ok(&["projects", "list"]));
+        // It has stood before it is ended, and not in good order.
+        assert!(comes(|| fs::read_to_string(ms.dir.join("state/opens")).is_ok_and(|kept| kept.contains(r#""process":0"#))));
+        kill(&app.child.id().to_string(), "-9");
+    }
+}
+
 /// As where somebody types `moonship app` in a shell from which no screen is
 /// reached any more, as one in tmux after its SSH connection ended: it says why,
 /// and the next start at the computer has nothing to make good.

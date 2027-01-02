@@ -8,6 +8,10 @@ use crate::frameworks::{
 };
 use crate::objc::autoreleasepool;
 
+#[path = "../../desktop/letters.rs"]
+mod letters;
+pub use letters::only_plain_letters;
+
 /// A font at a size, in points.
 #[derive(Clone, Debug)]
 pub struct Font {
@@ -236,7 +240,7 @@ impl Font {
 
     fn attributed(&self, text: &str) -> Option<Cf> {
         let os = os_unchecked();
-        let string = cf::string(text).ok()?;
+        let string = cf::string(&letters::drawn(text)).ok()?;
         // SAFETY: a new attributed string is given a string, then attributes
         // over its whole range in UTF-16 units; it retains what it is given.
         unsafe {

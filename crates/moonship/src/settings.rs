@@ -998,7 +998,7 @@ impl Settings {
 
     /// The Terminals' font, as these settings name it, at `size` points.
     pub fn terminal_font_at(&self, size: f64) -> Result<desktop::font::Font, String> {
-        if self.font.eq_ignore_ascii_case(SYSTEM_FONT) {
+        if self.font.eq_ignore_ascii_case(SYSTEM_FONT) || crate::app::plain::bare() {
             return desktop::font::Font::monospaced(size);
         }
         desktop::font::Font::named(&self.font, size)?.ok_or_else(|| format!("no font called {:?} on this computer", self.font))

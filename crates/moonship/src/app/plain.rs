@@ -2,7 +2,9 @@
 //! what it can do without, and says so (ADR-0097). From inside nobody can tell
 //! which part of it that was: the session in front, a page of the browser, what
 //! another computer tells. A window with the list in it is one from which a
-//! person goes on, and in which a version that is mended reaches them.
+//! person goes on, and in which a version that is mended reaches them. Should
+//! that one end as well, something in the list itself may be what ends it, and
+//! the next draws it bare: with plain letters alone, in the system's own fonts.
 //!
 //! How often it was so stands in `opens` beside the layout, until a start has
 //! stood for a minute.
@@ -21,11 +23,13 @@ const FALLS: u32 = 2;
 const STAND_IN: &str = "MOONSHIP_TEST_OPENS";
 
 /// What is kept: how many starts of a version in a row ended as they opened,
-/// and the last one, of which it is not known yet; nobody where it is.
+/// whether a plain one was among them, and the last one, of which it is not
+/// known yet; nobody where it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Opens {
     version: Version,
     falls: u32,
+    plain_fell: bool,
     by: (sys::Pid, u64),
 }
 
@@ -39,11 +43,12 @@ impl Opens {
     fn read(bytes: &[u8]) -> Option<Opens> {
         let told = J::parse(std::str::from_utf8(bytes).ok()?)?;
         let number = |key: &str| told.num(key).filter(|n| *n >= 0.).unwrap_or_default();
-        Some(Opens { version: Version::parse(told.str("version")?)?, falls: number("falls") as u32, by: (number("process") as sys::Pid, number("since") as u64) })
+        let by = (number("process") as sys::Pid, number("since") as u64);
+        Some(Opens { version: Version::parse(told.str("version")?)?, falls: number("falls") as u32, plain_fell: told.flag("plainFell"), by })
     }
 
     fn bytes(&self) -> Vec<u8> {
-        let told = J::obj().with("version", self.version.to_string()).with("falls", u64::from(self.falls));
+        let told = J::obj().with("version", self.version.to_string()).with("falls", u64::from(self.falls)).with("plainFell", self.plain_fell);
         told.with("process", self.by.0 as f64).with("since", self.by.1).text().into_bytes()
     }
 
@@ -52,22 +57,33 @@ impl Opens {
     /// which started at `boot`, ended as anything does then. And whatever ended
     /// another version is no reason to begin this one without anything.
     fn next(kept: Option<Opens>, version: Version, me: (sys::Pid, u64), boot: u64, lives: impl Fn((sys::Pid, u64)) -> bool) -> Option<Opens> {
-        let falls = match kept.filter(|kept| kept.version == version) {
-            Some(kept) if kept.by.0 > 0 && lives(kept.by) => return None,
-            Some(kept) => kept.falls.saturating_add(u32::from(kept.by.0 > 0 && kept.by.1 >= boot)),
-            None => 0,
+        let Some(kept) = kept.filter(|kept| kept.version == version) else {
+            return Some(Opens { version, falls: 0, plain_fell: false, by: me });
         };
-        Some(Opens { version, falls, by: me })
+        if kept.by.0 > 0 && lives(kept.by) {
+            return None;
+        }
+        let fell = kept.by.0 > 0 && kept.by.1 >= boot;
+        Some(Opens { version, falls: kept.falls.saturating_add(u32::from(fell)), plain_fell: kept.plain_fell || fell && kept.plain(), by: me })
     }
 
     fn plain(&self) -> bool {
         self.falls >= FALLS
     }
 
+    fn bare(&self) -> bool {
+        self.plain() && self.plain_fell
+    }
+
+    /// Whether the next one opens with less than this, and may stand.
+    fn has_another(&self) -> bool {
+        !self.bare()
+    }
+
     /// What is kept of this start once it can end as it opens no more: it
     /// `stood`, or was quit before that, which says nothing. After a plain one
     /// the next has everything again, and should that one fall, the one after it
-    /// is plain at once. None where there is nothing to keep.
+    /// is plain at once, or bare. None where there is nothing to keep.
     fn over(&self, stood: bool) -> Option<Opens> {
         let falls = match (self.plain(), stood) {
             (true, _) => FALLS - 1,
@@ -126,6 +142,9 @@ pub fn begins(args: &[&str]) {
         eprintln!("moonship: it is not noted that Moonship opens: {why}");
     }
     if let Some(this) = this {
+        if this.bare() {
+            desktop::font::only_plain_letters();
+        }
         let _ = THIS.set((this, Instant::now()));
     }
 }
@@ -135,12 +154,18 @@ pub fn is() -> bool {
     THIS.get().is_some_and(|(this, _)| this.plain())
 }
 
+/// Whether it draws its list bare beside that.
+pub fn bare() -> bool {
+    THIS.get().is_some_and(|(this, _)| this.bare())
+}
+
 /// Whether an App is to be opened again that an error ends now: once more as it
-/// was, and then plain. None where that is no matter of its opening: it stood,
-/// or counts no starts. One that is new here leaves it to who put it there.
+/// was, then plain, and then bare. None where that is no matter of its opening:
+/// it stood, or counts no starts. One that is new here leaves it to who put it
+/// there.
 pub fn opens_again() -> Option<bool> {
     let (this, _) = THIS.get().filter(|_| !STOOD.load(Ordering::Acquire))?;
-    Some(!this.plain() && !crate::update::back::rises())
+    Some(this.has_another() && !crate::update::back::rises())
 }
 
 /// Its window has drawn: from a minute after it began it has opened. A window
@@ -186,12 +211,13 @@ mod tests {
         Version::parse(of).unwrap()
     }
 
-    /// Starts one after another, each with how it ends: whether each is plain.
-    fn starts(ends: &[&str]) -> Vec<bool> {
-        let (mut kept, mut plain) = (None, Vec::new());
+    /// Starts one after another, each with how it ends: how each opens.
+    fn starts(ends: &[&str]) -> Vec<&'static str> {
+        let (mut kept, mut opens) = (None, Vec::new());
         for (n, end) in ends.iter().enumerate() {
             let this = Opens::next(kept, version("1.2.3"), (7, BOOT + n as u64), BOOT, |_| false).unwrap();
-            plain.push(this.plain());
+            opens.push(if this.bare() { "bare" } else if this.plain() { "plain" } else { "whole" });
+            assert_eq!(this.has_another(), opens[n] != "bare", "one press leads to the last of them: {opens:?}");
             kept = match *end {
                 "falls" => Some(this),
                 // The computer went down: its next start is a later one.
@@ -200,25 +226,34 @@ mod tests {
             };
             kept = kept.map(|kept| Opens::read(&kept.bytes()).unwrap());
         }
-        plain
+        opens
     }
 
     #[test]
     fn the_third_start_is_plain_where_two_in_a_row_ended_as_they_opened() {
-        assert_eq!(starts(&["falls", "falls", "stands", "stands", "falls"]), [false, false, true, false, false]);
+        assert_eq!(starts(&["falls", "falls", "stands", "stands", "falls"]), ["whole", "whole", "plain", "whole", "whole"]);
         // With everything again it ends again: then one in two stands.
-        assert_eq!(starts(&["falls", "falls", "quit", "falls", "stands", "falls", "falls", "falls"]), [false, false, true, false, true, false, true, true]);
+        assert_eq!(starts(&["falls", "falls", "quit", "falls", "stands", "falls", "stands"]), ["whole", "whole", "plain", "whole", "plain", "whole", "plain"]);
         // Two that did not follow on each other, and one that was quit at once
         // or went with the computer, are no reason.
-        assert_eq!(starts(&["falls", "stands", "falls", "stands", "falls"]), [false; 5]);
-        assert_eq!(starts(&["quit", "quit", "quit", "down", "down", "down", "quit"]), [false; 7]);
+        assert_eq!(starts(&["falls", "stands", "falls", "stands", "falls"]), ["whole"; 5]);
+        assert_eq!(starts(&["quit", "quit", "quit", "down", "down", "down", "quit"]), ["whole"; 7]);
         // Nor do they make good what was before.
-        assert_eq!(starts(&["falls", "down", "quit", "falls", "quit"]), [false, false, false, false, true]);
+        assert_eq!(starts(&["falls", "down", "quit", "falls", "quit"]), ["whole", "whole", "whole", "whole", "plain"]);
+    }
+
+    #[test]
+    fn the_start_after_a_plain_one_that_ended_as_well_is_bare() {
+        assert_eq!(starts(&["falls", "falls", "falls", "falls", "stands"]), ["whole", "whole", "plain", "bare", "bare"]);
+        // What ends the plain one is there the next day too.
+        assert_eq!(starts(&["falls", "falls", "falls", "stands", "falls", "quit", "falls", "down", "falls"]), ["whole", "whole", "plain", "bare", "whole", "bare", "whole", "bare", "bare"]);
+        // Until all of it has stood.
+        assert_eq!(starts(&["falls", "falls", "falls", "stands", "stands", "falls", "falls", "stands"]), ["whole", "whole", "plain", "bare", "whole", "whole", "whole", "plain"]);
     }
 
     #[test]
     fn another_app_beside_it_is_not_one_that_ended_and_another_version_begins_anew() {
-        let kept = Some(Opens { version: version("1.2.3"), falls: 2, by: (7, BOOT) });
+        let kept = Some(Opens { version: version("1.2.3"), falls: 2, plain_fell: true, by: (7, BOOT) });
         assert_eq!(Opens::next(kept, version("1.2.3"), (8, BOOT), BOOT, |by| by == (7, BOOT)), None);
         assert_eq!(Opens::next(kept, version("1.2.4"), (8, BOOT), BOOT, |_| false).unwrap().falls, 0);
         assert_eq!(Opens::next(None, version("1.2.3"), (8, BOOT), BOOT, |_| false).unwrap().falls, 0);

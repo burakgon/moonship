@@ -296,7 +296,7 @@ impl Size {
 
     /// The font of its code.
     fn mono(self, size: f64) -> Option<Font> {
-        let named = FAMILIES.with_borrow(|all| usize::from(self.family).checked_sub(1).and_then(|at| Font::named(all.get(at)?, size).ok().flatten()));
+        let named = FAMILIES.with_borrow(|all| usize::from(self.family).checked_sub(1).filter(|_| !super::plain::bare()).and_then(|at| Font::named(all.get(at)?, size).ok().flatten()));
         named.or_else(|| Font::monospaced(size).ok())
     }
 
