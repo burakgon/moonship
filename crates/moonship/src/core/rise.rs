@@ -83,9 +83,13 @@ impl Core {
     /// What runs here, for whoever asks: its version, and in a line of its own
     /// why it is not the one that was to run, or how it was begun.
     pub(super) fn what_runs(&self) -> String {
+        // Read from where the program has it, and not out of its instructions,
+        // where a compiler puts so short a text: `tools/test-update-delta.py`
+        // makes the next version of a program by another number in that place.
+        let version = std::hint::black_box(version!());
         let fell = || Some(back::falls()).filter(|falls| *falls > 0).map(|falls| format!("Moonship's engine ended {falls} times in a row before this one came up."));
         let why = before::stands_in_for().map(before::says).or_else(fell);
-        why.map_or_else(|| version!().to_owned(), |why| format!("{}\n{why}", version!()))
+        why.map_or_else(|| version.to_owned(), |why| format!("{version}\n{why}"))
     }
 
     /// The row that Terminal `id` is in, where this Core began without the
