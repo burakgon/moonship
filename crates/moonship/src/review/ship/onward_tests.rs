@@ -1756,3 +1756,41 @@ fn a_cherry_pick_that_finds_the_index_taken_on_its_way_leaves_no_commit_out() {
         assert_eq!(repo.git(&["log", "--format=%s", "topic"]), "three\ntwo\nmine\nbase\n");
     });
 }
+
+/// As `a_second_continue_after_one_cut_at_its_time_limit_leaves_no_commit_out`,
+/// where Git was stopped while it left out a commit that brings nothing.
+#[test]
+fn a_second_continue_after_a_skip_cut_at_its_time_limit_leaves_no_commit_out() {
+    isolated(|repo, root| {
+        allowed_in_git(repo);
+        for name in ["a", "b"] {
+            repo.save(name, "base\n");
+        }
+        repo.git(&["add", "a", "b"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "main"]);
+        repo.save("a", "mine\n");
+        repo.git(&["commit", "-qam", "a"]);
+        repo.save("b", "the same\n");
+        repo.git(&["commit", "-qam", "b"]);
+        repo.save("slow", "late\n");
+        repo.git(&["add", "slow"]);
+        repo.git(&["commit", "-qm", "c"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.save("a", "theirs\n");
+        repo.save("b", "the same\n");
+        repo.git(&["commit", "-qam", "theirs"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        fs::write(repo.0.join(".git/info/attributes"), "slow filter=slow\n").unwrap();
+        repo.git(&["config", "filter.slow.smudge", "sleep 6; cat"]);
+        allow(root, &programs(root).unwrap().hex()).unwrap();
+        assert!(!typed(repo, &["rebase", "-i", "main"]).status.success());
+        repo.save("a", "both\n");
+        paused::GOING_ON.set(2).unwrap();
+        // The second of them is there already: it is left out, and Git is stopped
+        // as it writes the files of the third.
+        assert!(resume_preview(root).and_then(proceed).is_err());
+        assert_eq!(paused(root).operation, Some(Operation::Rebase));
+        assert_eq!(resume_preview(root).and_then(proceed), Err(paused::CUT));
+    });
+}

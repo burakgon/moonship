@@ -1092,7 +1092,10 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
             return Err(super::HIDDEN);
         } else if skips {
             let (went, _) = super::told(onward(&root)?.args([verb, "--skip"]), None, Duration::from_secs(going_on()));
-            if went.is_err() {
+            if let Err(reason) = went {
+                if reason == super::super::BUSY {
+                    cut(&root);
+                }
                 return Err(if not_begun(&root) { NOT_BEGUN } else { ON_FAILED });
             }
         } else if let Some((_, command)) = command {
