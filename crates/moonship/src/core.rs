@@ -530,8 +530,10 @@ impl Core {
             crate::store::whose::ready(&path);
         }
         let mut keeper = UnixStream::from(inherited(KEEPER_FD_VAR)?);
-        // A Keeper of before made the socket with the system's 8 KiB.
-        sys::socket_buffers(keeper.as_raw_fd())?;
+        // A Keeper of before made the socket with the system's 8 KiB. That of
+        // one that is gone by now a Mac refuses to change: its end is heard as
+        // it is read.
+        let _ = sys::socket_buffers(keeper.as_raw_fd());
         let listener = UnixListener::from(inherited(LISTENER_FD_VAR)?);
         let invalid = |what: &str| io::Error::new(io::ErrorKind::InvalidData, format!("the Keeper did not {what}"));
         let hello = ToCore::decode(&wire::receive(&mut keeper, link::MAX_FRAME)?);
@@ -3472,7 +3474,7 @@ impl Core {
 
         let listener = UnixListener::from(sys::adopt(state.listener)?);
         let keeper = UnixStream::from(sys::adopt(state.keeper)?);
-        sys::socket_buffers(keeper.as_raw_fd())?;
+        let _ = sys::socket_buffers(keeper.as_raw_fd());
         let mut keeper = Peer::new(keeper);
         keeper.inbox = Queue::from(state.keeper_inbox);
         keeper.outbox = Queue::from(state.keeper_outbox);
